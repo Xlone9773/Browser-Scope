@@ -39,7 +39,7 @@ export const Base64Modal: React.FC<Base64ModalProps> = ({ data, onClose, t }) =>
                         {t.desc}
                     </div>
                     <textarea
-                        className="flex-1 w-full p-6 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-600 dark:text-slate-300 resize-none outline-none border-none leading-relaxed"
+                        className="flex-1 w-full p-6 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-600 dark:text-slate-300 resize-none outline-none border-none leading-relaxed break-all"
                         readOnly
                         value={data}
                     />

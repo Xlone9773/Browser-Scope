@@ -21,11 +21,13 @@
   --color-indigo-950: rgb(var(--color-primary-950, 30 27 75));
 }
 
-html, body, button, input, select, textarea {
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: "cv05" 1, "cv08" 1, "zero" 1, "ss01" 1, "cv01" 1, "cv02" 1;
+@layer base {
+  html, body, button, input, select, textarea {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "cv05" 1, "cv08" 1, "zero" 1, "ss01" 1, "cv01" 1, "cv02" 1;
+  }
 }
 
 body.font-rendering-fix {
