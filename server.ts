@@ -9,7 +9,7 @@ import { USERSCRIPT_CODE } from "./utils/userscript";
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Trust proxy headers for express-rate-limit behind reverse proxy
   app.set("trust proxy", 1);
@@ -143,6 +143,14 @@ async function startServer() {
   // Parsers must be placed before any route definition
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+
+  // Lightweight health check endpoint for CI smoke tests and reverse proxies
+  app.get("/api/health", (_req, res) => {
+    res.json({
+      status: "ok",
+      uptimeSeconds: Math.round(process.uptime()),
+    });
+  });
 
   // Serve the userscript dynamically for 1-click installation
   app.get("/api/bypass.user.js", (req, res) => {

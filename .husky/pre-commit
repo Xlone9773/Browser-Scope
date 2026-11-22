@@ -1,1 +1,18 @@
-pre-commit run --hook-stage pre-commit
+#!/usr/bin/env sh
+# Fast pre-commit gate: uses pre-commit framework when available,
+# otherwise falls back to staged Oxlint/ESLint + .env leak guard.
+
+for staged_file in $(git diff --cached --name-only --diff-filter=ACMR); do
+  case "$staged_file" in
+    .env|.env.local|.env.*.local)
+      echo "❌ Refusing to commit secret env file: $staged_file"
+      exit 1
+      ;;
+  esac
+done
+
+if command -v pre-commit >/dev/null 2>&1; then
+  exec pre-commit run --hook-stage pre-commit
+fi
+
+exec node scripts/lint-changed.js --staged

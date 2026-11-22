@@ -32,9 +32,11 @@ dist-ssr
 
 # CI Reports & Logs
 test-results.json
+oxlint-report.json
 eslint-report.json
 tsc-output.log
 build-output.log
+smoke-report.json
 audit-report.json
 audit-fix-summary.md
 package.json.bak

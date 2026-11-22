@@ -32,14 +32,32 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: package-lock.json
+
+      - name: Setup Bun (when bun.lock is present)
+        if: hashFiles('bun.lock') != ''
+        uses: oven-sh/setup-bun@v2
+
+      - name: Restore Bun Cache
+        if: hashFiles('bun.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
       - name: Resolve short commit hash
         run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies (Lockfile-Aware)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-fund --no-audit
+          elif [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            npm install --legacy-peer-deps --no-fund --no-audit
+          fi
 
       # Backup mirror lives under https://<owner>.github.io/<repo>/, so every
       # asset reference must be rebased. Server bundle and sitemap are skipped:
@@ -48,8 +66,10 @@ jobs:
       - name: Build (mirror base path)
         run: npx vite build --base=/${{ github.event.repository.name }}/
 
-      - name: Disable Jekyll processing
-        run: touch dist/.nojekyll
+      - name: Verify build output & disable Jekyll processing
+        run: |
+          test -f dist/index.html
+          touch dist/.nojekyll
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

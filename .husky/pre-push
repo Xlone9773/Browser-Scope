@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# Pre-push gate: runs full TypeScript check and Vitest suite before pushing.
+
+if command -v pre-commit >/dev/null 2>&1; then
+  exec pre-commit run --hook-stage pre-push
+fi
+
+echo "🛡️ Running pre-push verification (TypeScript + Vitest)..."
+npm run typecheck && npm run test

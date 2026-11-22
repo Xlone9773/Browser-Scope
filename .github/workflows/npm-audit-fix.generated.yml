@@ -79,8 +79,8 @@ jobs:
         id: lint_step
         if: steps.check_changes.outputs.changed == 'true' && github.event.inputs.dry_run != 'true'
         run: |
-          npx oxlint
-          npx eslint . --format=json --output-file=eslint-report.json
+          npx oxlint --deny-warnings
+          npx eslint . --max-warnings=0 --format=json --output-file=eslint-report.json
 
       - name: Run tests
         id: test_step

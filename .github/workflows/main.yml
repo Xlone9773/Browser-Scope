@@ -9,6 +9,9 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -26,33 +29,67 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: package-lock.json
 
-      - name: Install Dependencies
-        run: npm ci || npm install --legacy-peer-deps --no-fund --no-audit
+      - name: Setup Bun (when bun.lock is present)
+        if: hashFiles('bun.lock') != ''
+        uses: oven-sh/setup-bun@v2
+
+      - name: Restore Bun Cache
+        if: hashFiles('bun.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install Dependencies (Lockfile-Aware)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-fund --no-audit || npm install --legacy-peer-deps --no-fund --no-audit
+          elif [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            npm install --legacy-peer-deps --no-fund --no-audit
+          fi
 
       - name: Restore ESLint Cache
         uses: actions/cache@v4
         with:
           path: .eslintcache
-          key: ${{ runner.os }}-eslint-${{ hashFiles('**/package-lock.json') }}-${{ github.sha }}
+          key: ${{ runner.os }}-eslint-${{ hashFiles('bun.lock', 'package-lock.json', 'eslint.config.js') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-eslint-${{ hashFiles('**/package-lock.json') }}-
+            ${{ runner.os }}-eslint-${{ hashFiles('bun.lock', 'package-lock.json', 'eslint.config.js') }}-
             ${{ runner.os }}-eslint-
 
-      - name: Lint and Type-Check
+      - name: Run Oxlint, ESLint, and TypeScript
         id: lint_step
         run: |
-          npx eslint . --format=json --output-file=eslint-report.json || true
-          npx tsc --noEmit > tsc-output.log 2>&1 || true
+          set +e
+          npx oxlint --deny-warnings --format=json > oxlint-report.json
+          OX_EXIT=$?
+          npx eslint . --max-warnings=0 --cache --cache-strategy content --format=json --output-file=eslint-report.json
+          ES_EXIT=$?
+          npx tsc --noEmit > tsc-output.log 2>&1
+          TSC_EXIT=$?
+          set -e
+          echo "ox_exit=$OX_EXIT" >> "$GITHUB_OUTPUT"
+          echo "es_exit=$ES_EXIT" >> "$GITHUB_OUTPUT"
+          echo "tsc_exit=$TSC_EXIT" >> "$GITHUB_OUTPUT"
+          if [ "$OX_EXIT" -ne 0 ] || [ "$ES_EXIT" -ne 0 ] || [ "$TSC_EXIT" -ne 0 ]; then
+            echo "One or more static checks failed (oxlint=$OX_EXIT, eslint=$ES_EXIT, tsc=$TSC_EXIT); see summary below."
+          fi
 
-      - name: Generate CI Summary
+      - name: Generate CI Summary & Enforce Gate
         if: always()
-        run: npx tsx scripts/ci-summary.ts --mode=lint --status=${{ steps.lint_step.outcome }}
+        run: |
+          npx tsx scripts/ci-summary.ts --mode=lint --status=${{ steps.lint_step.outcome }}
+          if [ "${{ steps.lint_step.outputs.ox_exit }}" != "0" ] || [ "${{ steps.lint_step.outputs.es_exit }}" != "0" ] || [ "${{ steps.lint_step.outputs.tsc_exit }}" != "0" ]; then
+            exit 1
+          fi
 
   test:
-    name: Unit Tests
+    name: Unit Tests & i18n Audit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -63,33 +100,52 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: package-lock.json
 
-      - name: Install Dependencies
-        run: npm ci || npm install --legacy-peer-deps --no-fund --no-audit
+      - name: Setup Bun (when bun.lock is present)
+        if: hashFiles('bun.lock') != ''
+        uses: oven-sh/setup-bun@v2
+
+      - name: Restore Bun Cache
+        if: hashFiles('bun.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install Dependencies (Lockfile-Aware)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-fund --no-audit || npm install --legacy-peer-deps --no-fund --no-audit
+          elif [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            npm install --legacy-peer-deps --no-fund --no-audit
+          fi
 
       - name: Restore Vitest Cache
         uses: actions/cache@v4
         with:
           path: node_modules/.cache/vitest
-          key: ${{ runner.os }}-vitest-${{ github.sha }}
+          key: ${{ runner.os }}-vitest-${{ hashFiles('bun.lock', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-vitest-${{ hashFiles('bun.lock', 'package-lock.json') }}-
             ${{ runner.os }}-vitest-
 
       - name: Run Unit Tests
         id: test_step
         run: npx vitest run --reporter=default --reporter=json --outputFile=test-results.json
 
-      - name: Generate CI Summary
+      - name: Generate CI Summary & Strict i18n Audit
         if: always()
-        run: npx tsx scripts/ci-summary.ts --mode=test --status=${{ steps.test_step.outcome }}
+        run: npx tsx scripts/ci-summary.ts --mode=test --strict-i18n --status=${{ steps.test_step.outcome }}
 
   build:
-    name: Build & Asset Analysis
+    name: Build, Smoke Check & Security Audit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [lint, test] # 只在 lint 和 test 检查通过后开始构建
+    needs: [lint, test]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -98,56 +154,57 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: package-lock.json
 
-      - name: Install Dependencies
-        run: npm ci || npm install --legacy-peer-deps --no-fund --no-audit
+      - name: Setup Bun (when bun.lock is present)
+        if: hashFiles('bun.lock') != ''
+        uses: oven-sh/setup-bun@v2
 
-      - name: Build (vite / server bundle)
+      - name: Restore Bun Cache
+        if: hashFiles('bun.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install Dependencies (Lockfile-Aware)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-fund --no-audit || npm install --legacy-peer-deps --no-fund --no-audit
+          elif [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            npm install --legacy-peer-deps --no-fund --no-audit
+          fi
+
+      - name: Build Production Bundles
         id: build_step
         run: npm run build > build-output.log 2>&1
 
-      - name: Pull Vercel Environment Information
+      - name: Smoke Test Production Server Bundle
         if: success()
-        run: npx vercel pull --yes --environment=${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && 'production' || 'preview' }}
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        id: smoke_step
+        run: npx tsx scripts/smoke-server.ts
 
-      - name: Build Project Artifacts
-        if: success()
-        run: npx vercel build ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && '--prod' || '' }}
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-
-      - name: Deploy Project Artifacts to Vercel
-        if: success()
-        id: deploy
+      - name: Run Lockfile-Aware Dependency Security Audit
+        if: always()
         run: |
-          DEPLOY_ARGS="--prebuilt"
-          if [[ "${{ github.ref }}" == "refs/heads/main" || "${{ github.ref }}" == "refs/heads/master" ]]; then
-            DEPLOY_ARGS="--prod --prebuilt"
+          CREATED_TEMP_LOCK=0
+          if [ ! -f package-lock.json ]; then
+            npm install --package-lock-only --ignore-scripts --legacy-peer-deps --no-fund --no-audit >/dev/null 2>&1 || true
+            CREATED_TEMP_LOCK=1
           fi
-          DEPLOY_URL=$(npx vercel deploy $DEPLOY_ARGS)
-          echo "preview-url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          npm audit --json > audit-report.json || true
+          if [ "$CREATED_TEMP_LOCK" -eq 1 ] && [ -f package-lock.json ]; then
+            rm -f package-lock.json
+          fi
 
       - name: Generate CI Summary
         if: always()
-        run: |
-          npm audit --json > audit-report.json || true
-          npx tsx scripts/ci-summary.ts --mode=build --status=${{ steps.build_step.outcome }}
+        run: npx tsx scripts/ci-summary.ts --mode=build --status=${{ steps.build_step.outcome }}
 
-      - name: Add Vercel URL to Summary
-        if: always() && steps.deploy.outcome == 'success'
-        run: |
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 🚀 Vercel Deployment Preview" >> $GITHUB_STEP_SUMMARY
-          echo "🟢 Deployed successfully to Vercel!" >> $GITHUB_STEP_SUMMARY
-          echo "[🔍 Click here to preview this build](${{ steps.deploy.outputs.preview-url }})" >> $GITHUB_STEP_SUMMARY
-
-      - name: Upload build (artifact)
+      - name: Upload Build Artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
@@ -156,3 +213,59 @@ jobs:
             dist
             build
           if-no-files-found: warn
+
+  deploy:
+    name: Vercel Deploy (Trusted Refs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [build]
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Build Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build-dist-${{ github.sha }}
+          path: .
+
+      - name: Deploy to Vercel (if VERCEL_TOKEN is configured)
+        id: vercel_deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "${VERCEL_TOKEN:-}" ]; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            echo "ℹ️ VERCEL_TOKEN secret is not configured. Skipping Vercel deployment cleanly."
+            exit 0
+          fi
+
+          if [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.ref }}" = "refs/heads/master" ]; then
+            VERCEL_ENV="production"
+            PROD_FLAG="--prod"
+          else
+            VERCEL_ENV="preview"
+            PROD_FLAG=""
+          fi
+
+          npx vercel pull --yes --environment="$VERCEL_ENV"
+          npx vercel build $PROD_FLAG
+          DEPLOY_URL=$(npx vercel deploy --prebuilt $PROD_FLAG)
+          echo "skipped=false" >> "$GITHUB_OUTPUT"
+          echo "preview-url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Add Deployment Summary
+        if: always()
+        run: |
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 🚀 Vercel Deployment" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.vercel_deploy.outputs.skipped }}" = "true" ]; then
+            echo "> ℹ️ **Skipped:** \`VERCEL_TOKEN\` secret is not configured in this repository." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.vercel_deploy.outcome }}" = "success" ]; then
+            echo "🟢 Deployed successfully to Vercel: ${{ steps.vercel_deploy.outputs.preview-url }}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "🔴 Vercel deployment failed. Check step logs." >> "$GITHUB_STEP_SUMMARY"
+          fi
