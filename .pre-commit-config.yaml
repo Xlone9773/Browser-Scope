@@ -14,8 +14,9 @@ repos:
         args: ['--maxkb=1024']
       - id: detect-private-key
 
-  # Fast pre-commit gates + comprehensive pre-push validation.
-  # Bootstrapper detects bun.lock or package-lock.json cleanly before invoking tools.
+  # Hook execution MUST stay 100% offline-safe (e.g. pre-commit.ci blocks network during runs).
+  # Never invoke npm/bun install inside hook entry scripts; rely on pre-commit's pre-built
+  # additional_dependencies environment when workspace node_modules is absent.
   - repo: local
     hooks:
       - id: env-leak-guard
@@ -29,13 +30,12 @@ repos:
       - id: oxlint
         name: oxlint strict (staged JS/TS)
         entry: >-
-          bash -c 'if [ ! -x node_modules/.bin/oxlint ]; then
-          if command -v bun >/dev/null 2>&1 && [ -f bun.lock ]; then bun install --frozen-lockfile;
-          elif [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund;
-          else npm install --legacy-peer-deps --ignore-scripts --no-audit --no-fund; fi;
-          fi; exec ./node_modules/.bin/oxlint --deny-warnings "$@"' --
+          bash -c 'if [ -x node_modules/.bin/oxlint ]; then
+          exec ./node_modules/.bin/oxlint --deny-warnings "$@";
+          fi;
+          exec oxlint --deny-warnings "$@"' --
         language: node
-        additional_dependencies: [oxlint@1.73.0]
+        additional_dependencies: ['oxlint@~1.73.0']
         types: [javascript, jsx, ts, tsx]
         pass_filenames: true
         stages: [pre-commit]
@@ -43,13 +43,31 @@ repos:
       - id: eslint
         name: ESLint strict (staged TS/TSX)
         entry: >-
-          bash -c 'if [ ! -x node_modules/.bin/eslint ]; then
-          if command -v bun >/dev/null 2>&1 && [ -f bun.lock ]; then bun install --frozen-lockfile;
-          elif [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund;
-          else npm install --legacy-peer-deps --ignore-scripts --no-audit --no-fund; fi;
-          fi; exec ./node_modules/.bin/eslint --max-warnings=0 --cache --cache-strategy content "$@"' --
+          bash -c 'if [ -x node_modules/.bin/eslint ]; then
+          exec ./node_modules/.bin/eslint --max-warnings=0 --cache --cache-strategy content "$@";
+          fi;
+          ESLINT_BIN="$(command -v eslint)";
+          ENV_NODE_MODULES="$(cd "$(dirname "$ESLINT_BIN")/.." && pwd)/lib/node_modules";
+          CREATED_LINK=0;
+          if [ ! -e node_modules ] && [ -d "$ENV_NODE_MODULES" ]; then
+          ln -s "$ENV_NODE_MODULES" node_modules;
+          CREATED_LINK=1;
+          fi;
+          cleanup() { if [ "$CREATED_LINK" -eq 1 ]; then rm -f node_modules; fi; };
+          trap cleanup EXIT;
+          eslint --max-warnings=0 "$@"' --
         language: node
-        additional_dependencies: [eslint@10.9.1]
+        additional_dependencies:
+          - 'eslint@^10.9.1'
+          - '@eslint/js@^10.0.1'
+          - 'globals@^17.11.0'
+          - 'eslint-plugin-react-hooks@^7.1.1'
+          - 'eslint-plugin-react-refresh@^0.5.5'
+          - 'typescript-eslint@^8.68.0'
+          - 'eslint-plugin-oxlint@~1.73.0'
+          - 'oxlint@~1.73.0'
+          - '@eslint-community/eslint-plugin-eslint-comments@^4.7.2'
+          - 'typescript@~5.8.3'
         files: \.(ts|tsx)$
         pass_filenames: true
         stages: [pre-commit]
@@ -57,7 +75,11 @@ repos:
       - id: tsc-typecheck
         name: TypeScript strict typecheck (pre-push)
         entry: >-
-          bash -c 'exec ./node_modules/.bin/tsc --noEmit'
+          bash -c 'if [ ! -x node_modules/.bin/tsc ]; then
+          echo "ℹ️ Workspace node_modules missing; skipping pre-push tsc (covered in CI).";
+          exit 0;
+          fi;
+          exec ./node_modules/.bin/tsc --noEmit'
         language: system
         pass_filenames: false
         stages: [pre-push]
@@ -65,7 +87,11 @@ repos:
       - id: vitest-unit
         name: Vitest unit tests (pre-push)
         entry: >-
-          bash -c 'exec ./node_modules/.bin/vitest run'
+          bash -c 'if [ ! -x node_modules/.bin/vitest ]; then
+          echo "ℹ️ Workspace node_modules missing; skipping pre-push vitest (covered in CI).";
+          exit 0;
+          fi;
+          exec ./node_modules/.bin/vitest run'
         language: system
         pass_filenames: false
         stages: [pre-push]
