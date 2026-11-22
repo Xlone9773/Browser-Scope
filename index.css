@@ -58,15 +58,15 @@ body.font-rendering-fix {
 }
 
 .progressive-blur-base {
-  backdrop-filter: blur(var(--pb-base-blur, 0px));
   -webkit-backdrop-filter: blur(var(--pb-base-blur, 0px));
-  mask-image: linear-gradient(
+  backdrop-filter: blur(var(--pb-base-blur, 0px));
+  -webkit-mask-image: linear-gradient(
     var(--pb-direction, to bottom),
     rgb(0 0 0 / 1) var(--pb-mask-start, 46%),
     rgb(0 0 0 / 0.38) var(--pb-feather-mid1, 68%),
     rgb(0 0 0 / 0) var(--pb-mask-end, 98%)
   );
-  -webkit-mask-image: linear-gradient(
+  mask-image: linear-gradient(
     var(--pb-direction, to bottom),
     rgb(0 0 0 / 1) var(--pb-mask-start, 46%),
     rgb(0 0 0 / 0.38) var(--pb-feather-mid1, 68%),
@@ -75,9 +75,9 @@ body.font-rendering-fix {
 }
 
 .progressive-blur-feather {
-  backdrop-filter: blur(var(--pb-mid-blur, 5px));
   -webkit-backdrop-filter: blur(var(--pb-mid-blur, 5px));
-  mask-image: linear-gradient(
+  backdrop-filter: blur(var(--pb-mid-blur, 5px));
+  -webkit-mask-image: linear-gradient(
     var(--pb-direction, to bottom),
     rgb(0 0 0 / 1) var(--pb-feather-start, 51%),
     rgb(0 0 0 / 0.62) var(--pb-feather-mid1, 68%),
@@ -85,7 +85,7 @@ body.font-rendering-fix {
     rgb(0 0 0 / 0.05) var(--pb-feather-mid3, 92%),
     rgb(0 0 0 / 0) var(--pb-mask-end, 98%)
   );
-  -webkit-mask-image: linear-gradient(
+  mask-image: linear-gradient(
     var(--pb-direction, to bottom),
     rgb(0 0 0 / 1) var(--pb-feather-start, 51%),
     rgb(0 0 0 / 0.62) var(--pb-feather-mid1, 68%),
@@ -96,16 +96,16 @@ body.font-rendering-fix {
 }
 
 .progressive-blur-layer {
-  backdrop-filter: blur(var(--pb-max-blur, 14px));
   -webkit-backdrop-filter: blur(var(--pb-max-blur, 14px));
-  mask-image: linear-gradient(
+  backdrop-filter: blur(var(--pb-max-blur, 14px));
+  -webkit-mask-image: linear-gradient(
     var(--pb-direction, to bottom),
     rgb(0 0 0 / 1) var(--pb-mask-start, 46%),
     rgb(0 0 0 / 0.65) var(--pb-peak-mid1, 58%),
     rgb(0 0 0 / 0.22) var(--pb-peak-mid2, 71%),
     rgb(0 0 0 / 0) var(--pb-peak-end, 83%)
   );
-  -webkit-mask-image: linear-gradient(
+  mask-image: linear-gradient(
     var(--pb-direction, to bottom),
     rgb(0 0 0 / 1) var(--pb-mask-start, 46%),
     rgb(0 0 0 / 0.65) var(--pb-peak-mid1, 58%),
@@ -129,9 +129,9 @@ body.no-blur .progressive-blur-base,
 body.no-blur .progressive-blur-feather,
 body.no-blur .progressive-blur-layer,
 body.no-blur .progressive-blur-scrim {
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  mask-image: none !important;
+  backdrop-filter: none !important;
   -webkit-mask-image: none !important;
+  mask-image: none !important;
   background: var(--pb-fallback-bg) !important;
 }

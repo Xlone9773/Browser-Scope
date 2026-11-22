@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+import { transform as lightningTransform } from 'lightningcss';
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -440,5 +443,35 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
     );
     expect(document.body.querySelectorAll('[data-progressive-blur="active"]')).toHaveLength(0);
     expect(document.body.querySelectorAll('[data-progressive-blur="fallback"]')).toHaveLength(2);
+  });
+
+  it('preserves standard backdrop-filter and mask-image properties after LightningCSS production minification', () => {
+    const rawCss = fs.readFileSync(path.resolve(process.cwd(), 'index.css'), 'utf8');
+    // Strip Tailwind directives before feeding custom progressive-blur rules through LightningCSS
+    const customCss = rawCss.slice(rawCss.indexOf('.progressive-blur-fallback'));
+    const minified = lightningTransform({
+      filename: 'index.css',
+      code: Buffer.from(customCss, 'utf8'),
+      minify: true,
+      targets: {
+        chrome: 111 << 16,
+        firefox: 120 << 16,
+        safari: 15 << 16,
+      },
+    }).code.toString();
+
+    for (const selector of ['.progressive-blur-base{', '.progressive-blur-feather{', '.progressive-blur-layer{']) {
+      const start = minified.indexOf(selector);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const ruleBody = minified.slice(start, minified.indexOf('}', start) + 1);
+      expect(ruleBody).toMatch(/(?:^|[;{])backdrop-filter:blur\(/);
+      expect(ruleBody).toMatch(/(?:^|[;{])mask-image:linear-gradient\(/);
+    }
+
+    const noBlurStart = minified.indexOf('body.no-blur .progressive-blur-base');
+    expect(noBlurStart).toBeGreaterThanOrEqual(0);
+    const noBlurRule = minified.slice(noBlurStart, minified.indexOf('}', noBlurStart) + 1);
+    expect(noBlurRule).toMatch(/(?:^|[;{])backdrop-filter:none/);
+    expect(noBlurRule).toMatch(/(?:^|[;{])mask-image:none/);
   });
 });
