@@ -135,4 +135,3 @@ body.no-blur .progressive-blur-scrim {
   -webkit-mask-image: none !important;
   background: var(--pb-fallback-bg) !important;
 }
-
