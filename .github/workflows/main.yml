@@ -8,13 +8,14 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -220,7 +221,8 @@ jobs:
     timeout-minutes: 10
     needs: [build]
     if: >-
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     steps:
       - name: Checkout
@@ -269,3 +271,89 @@ jobs:
           else
             echo "🔴 Vercel deployment failed. Check step logs." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  deploy_pages:
+    name: GitHub Pages Mirror Deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: [deploy]
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Setup Bun (when bun.lock is present)
+        if: hashFiles('bun.lock') != ''
+        uses: oven-sh/setup-bun@v2
+
+      - name: Restore Bun Cache
+        if: hashFiles('bun.lock') != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Resolve short commit hash
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Install Dependencies (Lockfile-Aware)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-fund --no-audit
+          elif [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          else
+            npm install --legacy-peer-deps --no-fund --no-audit
+          fi
+
+      # Backup mirror lives under https://<owner>.github.io/<repo>/, so asset
+      # references are rebased and static-only dist/ is built cleanly without server.cjs.
+      - name: Build (mirror base path)
+        run: |
+          rm -rf dist
+          npx vite build --base=/${{ github.event.repository.name }}/
+
+      - name: Verify build output & disable Jekyll processing
+        run: |
+          test -f dist/index.html
+          touch dist/.nojekyll
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          name: github-pages-${{ env.SHORT_SHA }}
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ env.SHORT_SHA }}
+
+      - name: Write GitHub Pages Summary
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### 🌐 GitHub Pages 镜像部署
+
+          | 项目 | 值 |
+          | --- | --- |
+          | 可访问 URL | https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/ |
+          | 提交 | \`${SHORT_SHA}\` |
+          | 制品 | \`github-pages-${SHORT_SHA}\` |
+          EOF
