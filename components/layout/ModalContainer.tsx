@@ -10,6 +10,7 @@ interface ModalContainerProps {
   visibility: Record<string, boolean>;
   Components: Record<string, React.ElementType>;
   close: (id: string) => void;
+  unload?: (id: string) => void;
   data: BrowserData | null;
   t: Translation;
   themeColor: string;
@@ -92,6 +93,7 @@ export const ModalContainer: React.FC<ModalContainerProps> = ({
   visibility,
   Components,
   close,
+  unload,
   data,
   t,
   themeColor,
@@ -169,8 +171,34 @@ export const ModalContainer: React.FC<ModalContainerProps> = ({
   lazyTabChange,
   toggleLazyTabChange,
 }) => {
+  const wrapModal = (id: string, node: React.ReactNode) => (
+    <ErrorBoundary
+      name={`Modal:${id}`}
+      variant="panel"
+      resetKeys={[Boolean(visibility[id])]}
+      onClose={() => (unload ? unload(id) : close(id))}
+    >
+      {node}
+    </ErrorBoundary>
+  );
+
+  const anyVisibleKey = Object.keys(visibility)
+    .filter((key) => visibility[key])
+    .sort()
+    .join(",");
+
   return (
-    <ErrorBoundary name="Modals">
+    <ErrorBoundary
+      name="Modals"
+      variant="panel"
+      resetKeys={[anyVisibleKey, isDevToolsFloating]}
+      onClose={() => {
+        Object.keys(visibility).forEach((id) => {
+          if (visibility[id]) close(id);
+        });
+        if (isDevToolsFloating) setIsDevToolsFloating(false);
+      }}
+    >
       <Suspense
         fallback={
           <ModalLoading
@@ -180,296 +208,351 @@ export const ModalContainer: React.FC<ModalContainerProps> = ({
         }
       >
         {isDevToolsFloating ? (
-          <FloatingWindow
-            title={developerTabTitle}
+          <ErrorBoundary
+            name="Modal:developer-floating"
+            variant="panel"
+            resetKeys={[isDevToolsFloating]}
             onClose={() => setIsDevToolsFloating(false)}
-            initialWidth={600}
-            initialHeight={400}
           >
-            <Components.developer
-              t={t.settings?.developer}
-              isFloating={true}
-              toggleFloat={() => setIsDevToolsFloating(false)}
-            />
-          </FloatingWindow>
+            <FloatingWindow
+              title={developerTabTitle}
+              onClose={() => setIsDevToolsFloating(false)}
+              initialWidth={600}
+              initialHeight={400}
+            >
+              <Components.developer
+                t={t.settings?.developer}
+                isFloating={true}
+                toggleFloat={() => setIsDevToolsFloating(false)}
+              />
+            </FloatingWindow>
+          </ErrorBoundary>
         ) : null}
 
-        {visibility.camera ? (
-          <Components.camera onClose={() => close("camera")} t={t.cameraTool} />
-        ) : null}
+        {visibility.camera
+          ? wrapModal("camera", <Components.camera onClose={() => close("camera")} t={t.cameraTool} />)
+          : null}
 
-        {visibility.audio ? (
-          <Components.audio onClose={() => close("audio")} t={t.audioTool} />
-        ) : null}
+        {visibility.audio
+          ? wrapModal("audio", <Components.audio onClose={() => close("audio")} t={t.audioTool} />)
+          : null}
 
-        {visibility.webgl ? (
-          <Components.webgl
-            extensions={data?.fingerprints?.webglExtensions || []}
-            onClose={() => close("webgl")}
-            t={t.webglTool}
-          />
-        ) : null}
+        {visibility.webgl
+          ? wrapModal(
+              "webgl",
+              <Components.webgl
+                extensions={data?.fingerprints?.webglExtensions || []}
+                onClose={() => close("webgl")}
+                t={t.webglTool}
+              />,
+            )
+          : null}
 
-        {visibility.canvas ? (
-          <Components.canvas
-            imageSrc={data?.fingerprints?.canvasImage || ""}
-            onClose={() => close("canvas")}
-            t={t.imageDetails}
-          />
-        ) : null}
+        {visibility.canvas
+          ? wrapModal(
+              "canvas",
+              <Components.canvas
+                imageSrc={data?.fingerprints?.canvasImage || ""}
+                onClose={() => close("canvas")}
+                t={t.imageDetails}
+              />,
+            )
+          : null}
 
-        {visibility.base64 ? (
-          <Components.base64
-            data={data?.fingerprints?.canvasImage || ""}
-            onClose={() => close("base64")}
-            t={t.base64Tool}
-          />
-        ) : null}
+        {visibility.base64
+          ? wrapModal(
+              "base64",
+              <Components.base64
+                data={data?.fingerprints?.canvasImage || ""}
+                onClose={() => close("base64")}
+                t={t.base64Tool}
+              />,
+            )
+          : null}
 
-        {visibility.about ? (
-          <Components.about
-            onClose={() => close("about")}
-            t={t.aboutModal}
-            disableBlur={disableBlur}
-            enableProgressiveBlur={enableProgressiveBlur}
-          />
-        ) : null}
+        {visibility.about
+          ? wrapModal(
+              "about",
+              <Components.about
+                onClose={() => close("about")}
+                t={t.aboutModal}
+                disableBlur={disableBlur}
+                enableProgressiveBlur={enableProgressiveBlur}
+              />,
+            )
+          : null}
 
-        {visibility.sensor ? (
-          <Components.sensor onClose={() => close("sensor")} t={t.sensorModal} />
-        ) : null}
+        {visibility.sensor
+          ? wrapModal("sensor", <Components.sensor onClose={() => close("sensor")} t={t.sensorModal} />)
+          : null}
 
-        {visibility.score && data ? (
-          <Components.score
-            scoreData={data.fingerprints?.score}
-            onClose={() => close("score")}
-            t={t.scoreModal}
-          />
-        ) : null}
+        {visibility.score && data
+          ? wrapModal(
+              "score",
+              <Components.score
+                scoreData={data.fingerprints?.score}
+                onClose={() => close("score")}
+                t={t.scoreModal}
+              />,
+            )
+          : null}
 
-        {visibility.fingerprint ? (
-          <Components.fingerprint
-            onClose={() => close("fingerprint")}
-            t={t.fingerprintModal}
-          />
-        ) : null}
+        {visibility.fingerprint
+          ? wrapModal(
+              "fingerprint",
+              <Components.fingerprint
+                onClose={() => close("fingerprint")}
+                t={t.fingerprintModal}
+              />,
+            )
+          : null}
 
-        {visibility.speed ? (
-          <Components.speed onClose={() => close("speed")} t={t.speedTest} />
-        ) : null}
+        {visibility.speed
+          ? wrapModal("speed", <Components.speed onClose={() => close("speed")} t={t.speedTest} />)
+          : null}
 
-        {visibility.compute ? (
-          <Components.compute onClose={() => close("compute")} t={t.computeStress} />
-        ) : null}
+        {visibility.compute
+          ? wrapModal("compute", <Components.compute onClose={() => close("compute")} t={t.computeStress} />)
+          : null}
 
-        {visibility.settings ? (
-          <Components.settings
-            onClose={() => close("settings")}
-            t={t}
-            themeColor={themeColor}
-            setThemeColor={updateThemeColor}
-            animationStyle={animationStyle}
-            setAnimationStyle={updateAnimationStyle}
-            simpleMode={simpleMode}
-            toggleSimpleMode={toggleSimpleMode}
-            hideScrollbar={hideScrollbar}
-            toggleHideScrollbar={toggleHideScrollbar}
-            globalHideScrollbar={globalHideScrollbar}
-            toggleGlobalHideScrollbar={toggleGlobalHideScrollbar}
-            timeFormat={timeFormat}
-            setTimeFormat={setTimeFormat}
-            disableBlur={disableBlur}
-            toggleDisableBlur={toggleDisableBlur}
-            enableProgressiveBlur={enableProgressiveBlur}
-            toggleEnableProgressiveBlur={toggleEnableProgressiveBlur}
-            disableAnimations={disableAnimations}
-            toggleDisableAnimations={toggleDisableAnimations}
-            disableTabAnimations={disableTabAnimations}
-            toggleDisableTabAnimations={toggleDisableTabAnimations}
-            fastAnimations={fastAnimations}
-            toggleFastAnimations={toggleFastAnimations}
-            collapseHeader={collapseHeader}
-            toggleCollapseHeader={toggleCollapseHeader}
-            enableUdp={enableUdp}
-            toggleEnableUdp={toggleEnableUdp}
-            showTabs={showTabs}
-            toggleShowTabs={toggleShowTabs}
-            showSearch={showSearch}
-            toggleShowSearch={toggleShowSearch}
-            searchScope={searchScope}
-            updateSearchScope={updateSearchScope}
-            searchMode={searchMode}
-            updateSearchMode={updateSearchMode}
-            hiddenCards={hiddenCards}
-            setHiddenCards={setHiddenCards}
-            restoreAllNotifications={restoreAllNotifications}
-            dismissedNotificationsCount={dismissedNotificationsCount}
-            showQuickSummary={showQuickSummary}
-            toggleShowQuickSummary={toggleShowQuickSummary}
-            lang={lang}
-            isDevToolsFloating={isDevToolsFloating}
-            setDevToolsFloating={setIsDevToolsFloating}
-            moduleStates={modalStates}
-            appVersion={appVersion}
-            updateServiceWorker={updateServiceWorker}
-            manualCheckUpdate={manualCheckUpdate}
-            lastCheckTime={lastCheckTime}
-            isCheckingUpdate={isCheckingUpdate}
-            needRefresh={needRefresh}
-            imageExportScale={imageExportScale}
-            updateImageExportScale={updateImageExportScale}
-            pdfExportFormat={pdfExportFormat}
-            updatePdfExportFormat={updatePdfExportFormat}
-            pdfExportFont={pdfExportFont}
-            updatePdfExportFont={updatePdfExportFont}
-            changeLang={changeLang}
-            bodyFont={bodyFont}
-            updateBodyFont={updateBodyFont}
-            modalTitleFont={modalTitleFont}
-            updateModalTitleFont={updateModalTitleFont}
-            codeFont={codeFont}
-            updateCodeFont={updateCodeFont}
-            fontFix={fontFix}
-            toggleFontFix={toggleFontFix}
-            disableCache={disableCache}
-            toggleDisableCache={toggleDisableCache}
-            disableLazyLoading={disableLazyLoading}
-            toggleDisableLazyLoading={toggleDisableLazyLoading}
-            alwaysShowLoading={alwaysShowLoading}
-            toggleAlwaysShowLoading={toggleAlwaysShowLoading}
-            lazyTabChange={lazyTabChange}
-            toggleLazyTabChange={toggleLazyTabChange}
-          />
-        ) : null}
+        {visibility.settings
+          ? wrapModal(
+              "settings",
+              <Components.settings
+                onClose={() => close("settings")}
+                t={t}
+                themeColor={themeColor}
+                setThemeColor={updateThemeColor}
+                animationStyle={animationStyle}
+                setAnimationStyle={updateAnimationStyle}
+                simpleMode={simpleMode}
+                toggleSimpleMode={toggleSimpleMode}
+                hideScrollbar={hideScrollbar}
+                toggleHideScrollbar={toggleHideScrollbar}
+                globalHideScrollbar={globalHideScrollbar}
+                toggleGlobalHideScrollbar={toggleGlobalHideScrollbar}
+                timeFormat={timeFormat}
+                setTimeFormat={setTimeFormat}
+                disableBlur={disableBlur}
+                toggleDisableBlur={toggleDisableBlur}
+                enableProgressiveBlur={enableProgressiveBlur}
+                toggleEnableProgressiveBlur={toggleEnableProgressiveBlur}
+                disableAnimations={disableAnimations}
+                toggleDisableAnimations={toggleDisableAnimations}
+                disableTabAnimations={disableTabAnimations}
+                toggleDisableTabAnimations={toggleDisableTabAnimations}
+                fastAnimations={fastAnimations}
+                toggleFastAnimations={toggleFastAnimations}
+                collapseHeader={collapseHeader}
+                toggleCollapseHeader={toggleCollapseHeader}
+                enableUdp={enableUdp}
+                toggleEnableUdp={toggleEnableUdp}
+                showTabs={showTabs}
+                toggleShowTabs={toggleShowTabs}
+                showSearch={showSearch}
+                toggleShowSearch={toggleShowSearch}
+                searchScope={searchScope}
+                updateSearchScope={updateSearchScope}
+                searchMode={searchMode}
+                updateSearchMode={updateSearchMode}
+                hiddenCards={hiddenCards}
+                setHiddenCards={setHiddenCards}
+                restoreAllNotifications={restoreAllNotifications}
+                dismissedNotificationsCount={dismissedNotificationsCount}
+                showQuickSummary={showQuickSummary}
+                toggleShowQuickSummary={toggleShowQuickSummary}
+                lang={lang}
+                isDevToolsFloating={isDevToolsFloating}
+                setDevToolsFloating={setIsDevToolsFloating}
+                moduleStates={modalStates}
+                appVersion={appVersion}
+                updateServiceWorker={updateServiceWorker}
+                manualCheckUpdate={manualCheckUpdate}
+                lastCheckTime={lastCheckTime}
+                isCheckingUpdate={isCheckingUpdate}
+                needRefresh={needRefresh}
+                imageExportScale={imageExportScale}
+                updateImageExportScale={updateImageExportScale}
+                pdfExportFormat={pdfExportFormat}
+                updatePdfExportFormat={updatePdfExportFormat}
+                pdfExportFont={pdfExportFont}
+                updatePdfExportFont={updatePdfExportFont}
+                changeLang={changeLang}
+                bodyFont={bodyFont}
+                updateBodyFont={updateBodyFont}
+                modalTitleFont={modalTitleFont}
+                updateModalTitleFont={updateModalTitleFont}
+                codeFont={codeFont}
+                updateCodeFont={updateCodeFont}
+                fontFix={fontFix}
+                toggleFontFix={toggleFontFix}
+                disableCache={disableCache}
+                toggleDisableCache={toggleDisableCache}
+                disableLazyLoading={disableLazyLoading}
+                toggleDisableLazyLoading={toggleDisableLazyLoading}
+                alwaysShowLoading={alwaysShowLoading}
+                toggleAlwaysShowLoading={toggleAlwaysShowLoading}
+                lazyTabChange={lazyTabChange}
+                toggleLazyTabChange={toggleLazyTabChange}
+              />,
+            )
+          : null}
 
-        {visibility.benchmark ? (
-          <Components.benchmark
-            onClose={() => close("benchmark")}
-            t={t.benchmarkModal}
-          />
-        ) : null}
+        {visibility.benchmark
+          ? wrapModal("benchmark", <Components.benchmark onClose={() => close("benchmark")} t={t.benchmarkModal} />)
+          : null}
 
-        {visibility.tools ? (
-          <Components.tools
-            onClose={() => close("tools")}
-            t={t.hardwareToolsModal}
-            values={t.values}
-            labels={t.labels}
-          />
-        ) : null}
+        {visibility.tools
+          ? wrapModal(
+              "tools",
+              <Components.tools
+                onClose={() => close("tools")}
+                t={t.hardwareToolsModal}
+                values={t.values}
+                labels={t.labels}
+              />,
+            )
+          : null}
 
-        {visibility.ai ? (
-          <Components.ai onClose={() => close("ai")} t={t.aiPlayground} />
-        ) : null}
+        {visibility.ai
+          ? wrapModal("ai", <Components.ai onClose={() => close("ai")} t={t.aiPlayground} />)
+          : null}
 
-        {visibility.gamepad ? (
-          <Components.gamepad onClose={() => close("gamepad")} t={t.gamepadTool} />
-        ) : null}
+        {visibility.gamepad
+          ? wrapModal("gamepad", <Components.gamepad onClose={() => close("gamepad")} t={t.gamepadTool} />)
+          : null}
 
-        {visibility.webDevice ? (
-          <Components.webDevice onClose={() => close("webDevice")} t={t.webDevice} />
-        ) : null}
+        {visibility.webDevice
+          ? wrapModal("webDevice", <Components.webDevice onClose={() => close("webDevice")} t={t.webDevice} />)
+          : null}
 
-        {visibility.vision ? (
-          <Components.vision onClose={() => close("vision")} t={t.visionModal} />
-        ) : null}
+        {visibility.vision
+          ? wrapModal("vision", <Components.vision onClose={() => close("vision")} t={t.visionModal} />)
+          : null}
 
-        {visibility.video ? (
-          <Components.video
-            onClose={() => close("video")}
-            t={t.hardwareToolsModal}
-            values={t.values}
-            labels={t.labels}
-          />
-        ) : null}
+        {visibility.video
+          ? wrapModal(
+              "video",
+              <Components.video
+                onClose={() => close("video")}
+                t={t.hardwareToolsModal}
+                values={t.values}
+                labels={t.labels}
+              />,
+            )
+          : null}
 
-        {visibility.graphics ? (
-          <Components.graphics
-            onClose={() => close("graphics")}
-            t={t.graphicsModal}
-          />
-        ) : null}
+        {visibility.graphics
+          ? wrapModal("graphics", <Components.graphics onClose={() => close("graphics")} t={t.graphicsModal} />)
+          : null}
 
-        {visibility.speech ? (
-          <Components.speech onClose={() => close("speech")} t={t.speechModal} />
-        ) : null}
+        {visibility.speech
+          ? wrapModal("speech", <Components.speech onClose={() => close("speech")} t={t.speechModal} />)
+          : null}
 
-        {visibility.midi ? (
-          <Components.midi onClose={() => close("midi")} t={t.midiModal} />
-        ) : null}
+        {visibility.midi
+          ? wrapModal("midi", <Components.midi onClose={() => close("midi")} t={t.midiModal} />)
+          : null}
 
-        {visibility.storageBench ? (
-          <Components.storageBench
-            onClose={() => close("storageBench")}
-            t={t.storageBenchmark}
-          />
-        ) : null}
+        {visibility.storageBench
+          ? wrapModal(
+              "storageBench",
+              <Components.storageBench
+                onClose={() => close("storageBench")}
+                t={t.storageBenchmark}
+              />,
+            )
+          : null}
 
-        {visibility.heatmap ? (
-          <Components.heatmap onClose={() => close("heatmap")} t={t.heatmap} />
-        ) : null}
+        {visibility.heatmap
+          ? wrapModal("heatmap", <Components.heatmap onClose={() => close("heatmap")} t={t.heatmap} />)
+          : null}
 
-        {visibility.rayTracing ? (
-          <Components.rayTracing
-            onClose={() => close("rayTracing")}
-            t={t.rayTracing}
-          />
-        ) : null}
+        {visibility.rayTracing
+          ? wrapModal(
+              "rayTracing",
+              <Components.rayTracing
+                onClose={() => close("rayTracing")}
+                t={t.rayTracing}
+              />,
+            )
+          : null}
 
-        {visibility.extensions ? (
-          <Components.extensions
-            onClose={() => close("extensions")}
-            t={t.extensionsModal}
-          />
-        ) : null}
+        {visibility.extensions
+          ? wrapModal(
+              "extensions",
+              <Components.extensions
+                onClose={() => close("extensions")}
+                t={t.extensionsModal}
+              />,
+            )
+          : null}
 
-        {visibility.networkTools ? (
-          <Components.networkTools
-            onClose={() => close("networkTools")}
-            t={t}
-            enableUdp={enableUdp}
-          />
-        ) : null}
+        {visibility.networkTools
+          ? wrapModal(
+              "networkTools",
+              <Components.networkTools
+                onClose={() => close("networkTools")}
+                t={t}
+                enableUdp={enableUdp}
+              />,
+            )
+          : null}
 
-        {visibility.displayTools ? (
-          <Components.displayTools onClose={() => close("displayTools")} t={t} />
-        ) : null}
+        {visibility.displayTools
+          ? wrapModal(
+              "displayTools",
+              <Components.displayTools onClose={() => close("displayTools")} t={t} />,
+            )
+          : null}
 
-        {visibility.googleTranslate ? (
-          <Components.googleTranslate
-            onClose={() => close("googleTranslate")}
-            t={t}
-          />
-        ) : null}
+        {visibility.googleTranslate
+          ? wrapModal(
+              "googleTranslate",
+              <Components.googleTranslate
+                onClose={() => close("googleTranslate")}
+                t={t}
+              />,
+            )
+          : null}
 
-        {visibility.audioLatency ? (
-          <Components.audioLatency
-            onClose={() => close("audioLatency")}
-            t={t}
-          />
-        ) : null}
+        {visibility.audioLatency
+          ? wrapModal(
+              "audioLatency",
+              <Components.audioLatency
+                onClose={() => close("audioLatency")}
+                t={t}
+              />,
+            )
+          : null}
 
-        {visibility.poisoning ? (
-          <Components.poisoning onClose={() => close("poisoning")} t={t.poisoning} />
-        ) : null}
+        {visibility.poisoning
+          ? wrapModal("poisoning", <Components.poisoning onClose={() => close("poisoning")} t={t.poisoning} />)
+          : null}
 
-        {visibility.ja3 ? (
-          <Components.ja3 onClose={() => close("ja3")} t={t.ja3Modal} />
-        ) : null}
+        {visibility.ja3
+          ? wrapModal("ja3", <Components.ja3 onClose={() => close("ja3")} t={t.ja3Modal} />)
+          : null}
 
-        {visibility.attributions ? (
-          <Components.attributions
-            onClose={() => close("attributions")}
-            t={t.attributionsModal}
-          />
-        ) : null}
+        {visibility.attributions
+          ? wrapModal(
+              "attributions",
+              <Components.attributions
+                onClose={() => close("attributions")}
+                t={t.attributionsModal}
+              />,
+            )
+          : null}
 
-        {visibility.shortcuts ? (
-          <Components.shortcuts
-            onClose={() => close("shortcuts")}
-            t={t.keyboardShortcutsModal}
-          />
-        ) : null}
+        {visibility.shortcuts
+          ? wrapModal(
+              "shortcuts",
+              <Components.shortcuts
+                onClose={() => close("shortcuts")}
+                t={t.keyboardShortcutsModal}
+              />,
+            )
+          : null}
       </Suspense>
     </ErrorBoundary>
   );

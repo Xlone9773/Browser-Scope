@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useRef, useMemo, lazy } from 'react';
+import React, { useState, useCallback, useRef, useMemo } from 'react';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 
 type ModalComponent = React.ComponentType<Record<string, unknown>>;
 type ComponentLoader = () => Promise<{ default: ModalComponent }>;
@@ -116,13 +117,13 @@ export const useModalManager = (options?: ModalManagerOptions) => {
         if (!loader) return undefined;
 
         if (!lazyCacheRef.current[id]) {
-          lazyCacheRef.current[id] = lazy(() => {
+          lazyCacheRef.current[id] = lazyWithRetry(async () => {
             const wasUnloaded = unloadedModulesRef.current.has(id);
             if (wasUnloaded) {
               unloadedModulesRef.current.delete(id);
             }
             return loader();
-          });
+          }, 1, 300);
         }
         return lazyCacheRef.current[id];
       },

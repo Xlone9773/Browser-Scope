@@ -1,5 +1,17 @@
 import { loadVConsole, VConsoleStore } from "./vconsole";
 import { loadEruda, ErudaStore } from "./eruda";
+import { isIgnoredGlobalError } from "../errorBoundary";
+
+const CONSOLE_INTERCEPTED_FLAG = Symbol.for("browserscope.console.error.intercepted");
+
+type TaggedConsoleError = ((...data: unknown[]) => void) & {
+  [CONSOLE_INTERCEPTED_FLAG]?: boolean;
+};
+
+export function isConsoleErrorIntercepted(): boolean {
+  if (typeof console === "undefined") return false;
+  return Boolean((console.error as TaggedConsoleError)[CONSOLE_INTERCEPTED_FLAG]);
+}
 
 export interface LoggerStoreInterface extends VConsoleStore, ErudaStore {
   activeConsole: "none" | "vconsole" | "eruda";
@@ -37,11 +49,13 @@ export function setupInterceptors(loggerStore: LoggerStoreInterface) {
       loggerStore.addConsole("output", serializeArgs(args));
     originalLog.apply(console, args);
   };
-  console.error = function (...args) {
+  const interceptedError: TaggedConsoleError = function (...args) {
     if (loggerStore.isLoggingEnabled)
       loggerStore.addConsole("error", serializeArgs(args));
     originalError.apply(console, args);
   };
+  interceptedError[CONSOLE_INTERCEPTED_FLAG] = true;
+  console.error = interceptedError;
   console.warn = function (...args) {
     if (loggerStore.isLoggingEnabled)
       loggerStore.addConsole("warn", serializeArgs(args));
@@ -69,17 +83,19 @@ export function setupInterceptors(loggerStore: LoggerStoreInterface) {
   window.addEventListener("blur", handleBlur);
 
   window.addEventListener("error", (e) => {
+    const msg = e.message || (e.error instanceof Error ? e.error.message : "");
+    if (isIgnoredGlobalError(msg)) return;
     loggerStore.addConsole(
       "error",
-      `[Uncaught Error] ${e.message}\n${e.error?.stack}`,
+      `[Uncaught Error] ${e.message}\n${e.error?.stack ?? ""}`,
     );
   });
   window.addEventListener("unhandledrejection", (e) => {
     const msg = e.reason instanceof Error ? e.reason.message : String(e.reason);
-    if (msg.toLowerCase().includes("transition was skipped")) return;
+    if (isIgnoredGlobalError(msg)) return;
     loggerStore.addConsole(
       "error",
-      `[Unhandled Promise Rejection] ${e.reason}`,
+      `[Unhandled Promise Rejection] ${msg}`,
     );
   });
 }

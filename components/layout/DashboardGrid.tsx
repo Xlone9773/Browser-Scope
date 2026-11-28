@@ -1,7 +1,9 @@
-import React, { lazy, Suspense } from "react";
+import React, { Suspense } from "react";
 import { motion, type Transition } from "motion/react";
 import { ShieldAlert, Monitor, Smartphone, Cpu, Search, Loader2 } from "lucide-react";
 
+import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { SectionGroup } from "../ui/SectionGroup";
 import { QuickSummaryWidget } from "../sections/QuickSummaryWidget";
 import { EnvironmentCard } from "../cards/EnvironmentCard";
@@ -12,47 +14,6 @@ import { DisplayCard } from "../cards/DisplayCard";
 import { BrowserData, GeoPosition } from "../../types";
 import { Language, Translation } from "../../utils/i18n/types";
 import { PermissionKey, PermissionStatusType } from "../../hooks/useAppPermissions";
-
-// Helper for resilient lazy loading with retry
-function lazyWithRetry<T extends React.ComponentType<React.ComponentProps<T>>>(
-  importFn: () => Promise<{ default: T }>,
-  retries = 3,
-  delay = 500
-): React.LazyExoticComponent<T> {
-  return lazy(async (): Promise<{ default: T }> => {
-    try {
-      return await importFn();
-    } catch (err: unknown) {
-      for (let attempts = 0; attempts < retries; attempts++) {
-        await new Promise((r) => setTimeout(r, delay));
-        try {
-          return await importFn();
-        } catch {
-          if (attempts === retries - 1) {
-            console.error(
-              "Critical: Failed to load module dynamically after multiple retries.",
-              err
-            );
-          }
-        }
-      }
-      const FallbackComponent = () => (
-        <div className="flex flex-col items-center justify-center p-6 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800/30 rounded-xl text-center">
-          <p className="text-sm font-medium text-red-600 dark:text-red-400">
-            Failed to load this module.
-          </p>
-          <button
-            onClick={() => window.location.reload()}
-            className="mt-2 text-xs font-semibold px-3 py-1 bg-red-100 hover:bg-red-200 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-700 dark:text-red-300 rounded-lg transition-colors"
-          >
-            Reload Page
-          </button>
-        </div>
-      );
-      return { default: FallbackComponent as unknown as T };
-    }
-  });
-}
 
 // Lazy loaded cards
 const SecurityCard = lazyWithRetry(() =>
@@ -148,6 +109,21 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
   const tabTransition: Transition = isAnimationDisabled
     ? { duration: 0 }
     : { duration: 0.15, ease: "easeOut" };
+  const resetKeys = [activeTab, simpleMode, lang];
+
+  const renderCardSlot = (name: string, node: React.ReactNode) => (
+    <ErrorBoundary name={name} variant="card" resetKeys={resetKeys}>
+      <Suspense
+        fallback={
+          <div className="flex items-center justify-center p-8 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm min-h-[140px]">
+            <Loader2 className="animate-spin text-indigo-500" size={24} />
+          </div>
+        }
+      >
+        {node}
+      </Suspense>
+    </ErrorBoundary>
+  );
 
   return (
     <Suspense
@@ -189,11 +165,14 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
             }
             transition={tabTransition}
           >
-            <QuickSummaryWidget
-              data={browserData}
-              t={t}
-              onClose={() => toggleShowQuickSummary(false)}
-            />
+            {renderCardSlot(
+              "QuickSummaryWidget",
+              <QuickSummaryWidget
+                data={browserData}
+                t={t}
+                onClose={() => toggleShowQuickSummary(false)}
+              />,
+            )}
           </motion.div>
 
           {/* Empty State */}
@@ -239,7 +218,7 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
               icon={<ShieldAlert className="text-emerald-500" />}
             >
               <div className="col-span-1 md:col-span-2 lg:col-span-3">
-                <EnvironmentCard t={t} />
+                {renderCardSlot("EnvironmentCard", <EnvironmentCard t={t} />)}
               </div>
             </SectionGroup>
           </motion.div>
@@ -262,7 +241,10 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
               icon={<Monitor className="text-indigo-500" />}
             >
               <div className="col-span-1 md:col-span-2 lg:col-span-3">
-                <BrowserCard systemData={browserData.system} t={t} />
+                {renderCardSlot(
+                  "BrowserCard",
+                  <BrowserCard systemData={browserData.system} t={t} />,
+                )}
               </div>
             </SectionGroup>
           </motion.div>
@@ -290,39 +272,48 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
               icon={<Smartphone className="text-indigo-500" />}
             >
               {!hiddenCards.includes("system") &&
-              (matchedCardIds === null || matchedCardIds.includes("system")) ? (
-                <SystemCard
-                  data={browserData.system}
-                  t={t}
-                  simpleMode={simpleMode}
-                  lang={lang}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("system"))
+                ? renderCardSlot(
+                    "SystemCard",
+                    <SystemCard
+                      data={browserData.system}
+                      t={t}
+                      simpleMode={simpleMode}
+                      lang={lang}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("hardware") &&
-              (matchedCardIds === null || matchedCardIds.includes("hardware")) ? (
-                <HardwareCard
-                  data={browserData.hardware}
-                  t={t}
-                  onOpenGamepad={() => open("gamepad")}
-                  onOpenWebDevice={() => open("webDevice")}
-                  onOpenSensors={() => open("sensor")}
-                  onOpenTools={() => open("tools")}
-                  onOpenVision={() => open("vision")}
-                  onOpenGraphics={() => open("graphics")}
-                  onOpenMidi={() => requestPermission("midi")}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("hardware"))
+                ? renderCardSlot(
+                    "HardwareCard",
+                    <HardwareCard
+                      data={browserData.hardware}
+                      t={t}
+                      onOpenGamepad={() => open("gamepad")}
+                      onOpenWebDevice={() => open("webDevice")}
+                      onOpenSensors={() => open("sensor")}
+                      onOpenTools={() => open("tools")}
+                      onOpenVision={() => open("vision")}
+                      onOpenGraphics={() => open("graphics")}
+                      onOpenMidi={() => requestPermission("midi")}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("display") &&
-              (matchedCardIds === null || matchedCardIds.includes("display")) ? (
-                <DisplayCard
-                  data={browserData.display}
-                  screenExtended={browserData.hardware.screenExtended}
-                  t={t}
-                  simpleMode={simpleMode}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("display"))
+                ? renderCardSlot(
+                    "DisplayCard",
+                    <DisplayCard
+                      data={browserData.display}
+                      screenExtended={browserData.hardware.screenExtended}
+                      t={t}
+                      simpleMode={simpleMode}
+                    />,
+                  )
+                : null}
             </SectionGroup>
           </motion.div>
 
@@ -349,43 +340,52 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
               icon={<ShieldAlert className="text-emerald-500" />}
             >
               {!hiddenCards.includes("network") &&
-              (matchedCardIds === null || matchedCardIds.includes("network")) ? (
-                <NetworkCard
-                  data={browserData.network}
-                  t={t}
-                  simpleMode={simpleMode}
-                  onOpenSpeedTest={() => open("speed")}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("network"))
+                ? renderCardSlot(
+                    "NetworkCard",
+                    <NetworkCard
+                      data={browserData.network}
+                      t={t}
+                      simpleMode={simpleMode}
+                      onOpenSpeedTest={() => open("speed")}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("security") &&
-              (matchedCardIds === null || matchedCardIds.includes("security")) ? (
-                <SecurityCard
-                  data={browserData.security}
-                  webrtcIp={browserData.network.webrtcIp}
-                  t={t}
-                  simpleMode={simpleMode}
-                  onOpenExtensions={() => open("extensions")}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("security"))
+                ? renderCardSlot(
+                    "SecurityCard",
+                    <SecurityCard
+                      data={browserData.security}
+                      webrtcIp={browserData.network.webrtcIp}
+                      t={t}
+                      simpleMode={simpleMode}
+                      onOpenExtensions={() => open("extensions")}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("fingerprint") &&
-              (matchedCardIds === null || matchedCardIds.includes("fingerprint")) ? (
-                <FingerprintCard
-                  data={browserData.fingerprints}
-                  audioSampleRate={browserData.hardware.audioSampleRate}
-                  t={t}
-                  simpleMode={simpleMode}
-                  onOpenScore={() => open("score")}
-                  onOpenCanvas={() => open("canvas")}
-                  onOpenBase64={() => open("base64")}
-                  onOpenWebgl={() => open("webgl")}
-                  onOpenFingerprintModal={() => open("fingerprint")}
-                  onOpenAudioLatency={() => open("audioLatency")}
-                  onOpenPoisoning={() => open("poisoning")}
-                  onOpenJa3={() => open("ja3")}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("fingerprint"))
+                ? renderCardSlot(
+                    "FingerprintCard",
+                    <FingerprintCard
+                      data={browserData.fingerprints}
+                      audioSampleRate={browserData.hardware.audioSampleRate}
+                      t={t}
+                      simpleMode={simpleMode}
+                      onOpenScore={() => open("score")}
+                      onOpenCanvas={() => open("canvas")}
+                      onOpenBase64={() => open("base64")}
+                      onOpenWebgl={() => open("webgl")}
+                      onOpenFingerprintModal={() => open("fingerprint")}
+                      onOpenAudioLatency={() => open("audioLatency")}
+                      onOpenPoisoning={() => open("poisoning")}
+                      onOpenJa3={() => open("ja3")}
+                    />,
+                  )
+                : null}
             </SectionGroup>
           </motion.div>
 
@@ -420,75 +420,96 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
               icon={<Cpu className="text-amber-500" />}
             >
               {!hiddenCards.includes("ai") &&
-              (matchedCardIds === null || matchedCardIds.includes("ai")) ? (
-                <AiComputeCard
-                  data={browserData.ai}
-                  t={t}
-                  onOpenPlayground={() => open("ai")}
-                  onOpenStress={() => open("compute")}
-                  onRetest={handleAiRetest}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("ai"))
+                ? renderCardSlot(
+                    "AiComputeCard",
+                    <AiComputeCard
+                      data={browserData.ai}
+                      t={t}
+                      onOpenPlayground={() => open("ai")}
+                      onOpenStress={() => open("compute")}
+                      onRetest={handleAiRetest}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("location") &&
-              (matchedCardIds === null || matchedCardIds.includes("location")) ? (
-                <LocationCard
-                  data={browserData.localization}
-                  geoData={geoData}
-                  permStatus={permStatus.geolocation}
-                  t={t}
-                  onRequestPermission={() => requestPermission("geolocation")}
-                  timeFormat={timeFormat}
-                  lang={lang}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("location"))
+                ? renderCardSlot(
+                    "LocationCard",
+                    <LocationCard
+                      data={browserData.localization}
+                      geoData={geoData}
+                      permStatus={permStatus.geolocation}
+                      t={t}
+                      onRequestPermission={() => requestPermission("geolocation")}
+                      timeFormat={timeFormat}
+                      lang={lang}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("storage") &&
-              (matchedCardIds === null || matchedCardIds.includes("storage")) ? (
-                <StorageCard data={browserData.storage} t={t} />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("storage"))
+                ? renderCardSlot(
+                    "StorageCard",
+                    <StorageCard data={browserData.storage} t={t} />,
+                  )
+                : null}
 
               {!hiddenCards.includes("permissions") &&
-              (matchedCardIds === null || matchedCardIds.includes("permissions")) ? (
-                <PermissionsCard
-                  permStatus={permStatus}
-                  geoData={geoData}
-                  t={t}
-                  onRequestPermission={requestPermission}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("permissions"))
+                ? renderCardSlot(
+                    "PermissionsCard",
+                    <PermissionsCard
+                      permStatus={permStatus}
+                      geoData={geoData}
+                      t={t}
+                      onRequestPermission={requestPermission}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("media_devices") &&
-              (matchedCardIds === null || matchedCardIds.includes("media_devices")) ? (
-                <MediaDevicesCard
-                  permStatus={permStatus}
-                  t={t}
-                  onRequestPermission={requestPermission}
-                  onOpenCamera={() => open("camera")}
-                  onOpenMic={() => open("audio")}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("media_devices"))
+                ? renderCardSlot(
+                    "MediaDevicesCard",
+                    <MediaDevicesCard
+                      permStatus={permStatus}
+                      t={t}
+                      onRequestPermission={requestPermission}
+                      onOpenCamera={() => open("camera")}
+                      onOpenMic={() => open("audio")}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("media_capabilities") &&
               (matchedCardIds === null ||
-                matchedCardIds.includes("media_capabilities")) ? (
-                <MediaCapabilitiesCard
-                  data={browserData.media}
-                  t={t}
-                  onOpenVideoTest={() => open("video")}
-                  onOpenSpeech={() => open("speech")}
-                  onOpenAudioLatency={() => open("audioLatency")}
-                />
-              ) : null}
+                matchedCardIds.includes("media_capabilities"))
+                ? renderCardSlot(
+                    "MediaCapabilitiesCard",
+                    <MediaCapabilitiesCard
+                      data={browserData.media}
+                      t={t}
+                      onOpenVideoTest={() => open("video")}
+                      onOpenSpeech={() => open("speech")}
+                      onOpenAudioLatency={() => open("audioLatency")}
+                    />,
+                  )
+                : null}
 
               {!hiddenCards.includes("user_agent") &&
-              (matchedCardIds === null || matchedCardIds.includes("user_agent")) ? (
-                <UserAgentCard
-                  userAgent={browserData.system.userAgent}
-                  clientHints={browserData.system.clientHints}
-                  t={t}
-                />
-              ) : null}
+              (matchedCardIds === null || matchedCardIds.includes("user_agent"))
+                ? renderCardSlot(
+                    "UserAgentCard",
+                    <UserAgentCard
+                      userAgent={browserData.system.userAgent}
+                      clientHints={browserData.system.clientHints}
+                      t={t}
+                    />,
+                  )
+                : null}
             </SectionGroup>
           </motion.div>
 
@@ -505,11 +526,14 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
             transition={tabTransition}
           >
             <div className={isAnimationDisabled ? "" : "anim-slide-up delay-100"}>
-              <PwaSection
-                isPwaInstalled={browserData.system.isPwaInstalled}
-                features={browserData.pwaFeatures}
-                t={t}
-              />
+              {renderCardSlot(
+                "PwaSection",
+                <PwaSection
+                  isPwaInstalled={browserData.system.isPwaInstalled}
+                  features={browserData.pwaFeatures}
+                  t={t}
+                />,
+              )}
             </div>
           </motion.div>
 
@@ -526,7 +550,10 @@ export const DashboardGrid: React.FC<DashboardGridProps> = React.memo(({
             transition={tabTransition}
           >
             <div className={isAnimationDisabled ? "" : "anim-slide-up delay-200"}>
-              <FeaturesSection features={browserData.features} t={t} />
+              {renderCardSlot(
+                "FeaturesSection",
+                <FeaturesSection features={browserData.features} t={t} />,
+              )}
             </div>
           </motion.div>
         </div>

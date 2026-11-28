@@ -824,6 +824,7 @@ const App: React.FC = () => {
         visibility={visibility}
         Components={Components}
         close={close}
+        unload={unload}
         data={data}
         t={t}
         themeColor={themeColor}
@@ -978,7 +979,7 @@ const App: React.FC = () => {
 
         {/* Main Content - Only render if data exists */}
         {data && Object.keys(data).length > 0 ? (
-          <ErrorBoundary name="MainContent">
+          <ErrorBoundary name="MainContent" variant="panel" resetKeys={[activeTab]}>
             <SearchBarAndTabs
               showSearch={showSearch}
               showTabs={showTabs}

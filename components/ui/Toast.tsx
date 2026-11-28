@@ -2,6 +2,11 @@ import React, { useState, useCallback, useEffect, useRef } from "react";
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { ToastContext } from "../../hooks/useToast";
+import {
+  ASYNC_ERROR_EVENT,
+  AsyncErrorEventDetail,
+  getErrorBoundaryTranslations,
+} from "../../utils/errorBoundary";
 
 export type ToastType = "success" | "error" | "warning" | "info";
 
@@ -204,6 +209,29 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       show(message, { type: "info", title, duration }),
     [show]
   );
+
+  useEffect(() => {
+    const handleAsyncError = (event: Event) => {
+      const customEvent = event as CustomEvent<AsyncErrorEventDetail>;
+      const detail = customEvent.detail;
+      if (!detail?.message) return;
+      const tErr = getErrorBoundaryTranslations();
+      const shortMsg =
+        detail.message.length > 140
+          ? `${detail.message.slice(0, 140)}...`
+          : detail.message;
+      warning(
+        `${shortMsg} · ${tErr.async_error_hint}`,
+        tErr.async_error_title,
+        5000,
+      );
+    };
+
+    window.addEventListener(ASYNC_ERROR_EVENT, handleAsyncError);
+    return () => {
+      window.removeEventListener(ASYNC_ERROR_EVENT, handleAsyncError);
+    };
+  }, [warning]);
 
   return (
     <ToastContext.Provider value={{ toasts, show, success, error, warning, info, dismiss, clearAll }}>

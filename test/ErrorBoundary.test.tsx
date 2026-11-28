@@ -1,18 +1,32 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  type MockInstance,
+} from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { ErrorBoundary } from "../components/ui/ErrorBoundary";
+import { ToastProvider } from "../components/ui/Toast";
 import { loggerStore } from "../utils/loggerStore";
+import { MAX_AUTO_RETRY_HINT_THRESHOLD } from "../utils/errorBoundary";
 
-const Bomb = ({ shouldThrow, message = "Test Error" }: { shouldThrow?: boolean; message?: string }) => {
+const Bomb = ({
+  shouldThrow,
+  message = "Test Error",
+}: {
+  shouldThrow?: boolean;
+  message?: string;
+}) => {
   if (shouldThrow) {
     throw new Error(message);
   }
   return <div>Safe Content</div>;
 };
 
-// Lets Retry/Home recover: flip the flag before clicking the button.
-// FlagBomb reads it at render time — JSX props would be captured too early.
 let bombActive = true;
 const FlagBomb = () => {
   if (bombActive) {
@@ -21,14 +35,14 @@ const FlagBomb = () => {
   return <div>Safe Content</div>;
 };
 
-describe("ErrorBoundary UI component tests", () => {
+describe("ErrorBoundary tiered isolation & recovery tests", () => {
   let consoleErrorSpy: MockInstance;
 
   beforeEach(() => {
     bombActive = true;
-    // Suppress console.error in tests to avoid messy output from the intentional error
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   afterEach(() => {
@@ -43,60 +57,119 @@ describe("ErrorBoundary UI component tests", () => {
     render(
       <ErrorBoundary name="Test">
         <Bomb />
-      </ErrorBoundary>
+      </ErrorBoundary>,
     );
     expect(screen.getByText("Safe Content")).toBeInTheDocument();
   });
 
-  it("should render fallback UI when an error occurs", () => {
+  it("should render fullscreen fallback UI by default when an error occurs", () => {
     render(
       <ErrorBoundary name="Test">
         <Bomb shouldThrow />
-      </ErrorBoundary>
+      </ErrorBoundary>,
     );
 
-    // The fallback UI should be visible
     expect(screen.getByText("Test Error")).toBeInTheDocument();
     expect(screen.queryByText("Safe Content")).not.toBeInTheDocument();
     expect(screen.getByText("Component Crashed")).toBeInTheDocument();
     expect(screen.getByText(/in Test/)).toBeInTheDocument();
   });
 
-  it("should render a custom fallback when provided", () => {
+  it("should render compact card variant without blocking siblings", () => {
     render(
-      <ErrorBoundary name="Test" fallback={<div>Custom Fallback</div>}>
-        <Bomb shouldThrow />
-      </ErrorBoundary>
+      <div>
+        <div>Healthy Sibling Card</div>
+        <ErrorBoundary name="NetworkCard" variant="card">
+          <Bomb shouldThrow message="Card fault" />
+        </ErrorBoundary>
+      </div>,
     );
-    expect(screen.getByText("Custom Fallback")).toBeInTheDocument();
-    expect(screen.queryByText("Component Crashed")).not.toBeInTheDocument();
+
+    expect(screen.getByText("Healthy Sibling Card")).toBeInTheDocument();
+    expect(screen.getByText("Module Unavailable")).toBeInTheDocument();
+    expect(screen.getByText("NetworkCard")).toBeInTheDocument();
+    expect(screen.getByText("Card fault")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
-  it("should log the crash to console and loggerStore", () => {
+  it("should render panel variant with Close button calling onClose", () => {
+    const onClose = vi.fn();
+    render(
+      <ErrorBoundary name="Modal:webgl" variant="panel" onClose={onClose}>
+        <Bomb shouldThrow message="Panel exploded" />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByText("Tool Panel Error")).toBeInTheDocument();
+    const closeButtons = screen.getAllByRole("button", { name: "Close" });
+    fireEvent.click(closeButtons[0]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("should support both static and render-prop custom fallbacks", () => {
+    const { unmount } = render(
+      <ErrorBoundary name="Test" fallback={<div>Custom Fallback</div>}>
+        <Bomb shouldThrow />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText("Custom Fallback")).toBeInTheDocument();
+    unmount();
+
+    render(
+      <ErrorBoundary
+        name="RenderProp"
+        fallback={({ componentName, error }) => (
+          <div>
+            Custom:{componentName}:{error?.message}
+          </div>
+        )}
+      >
+        <Bomb shouldThrow message="Prop Boom" />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText("Custom:RenderProp:Prop Boom")).toBeInTheDocument();
+  });
+
+  it("should log the crash once to console and loggerStore without duplicating", () => {
     const addSpy = vi.spyOn(loggerStore, "addConsole");
     render(
       <ErrorBoundary name="Test">
         <Bomb shouldThrow />
-      </ErrorBoundary>
+      </ErrorBoundary>,
     );
     expect(
       consoleErrorSpy.mock.calls.some(
         (args) =>
           typeof args[0] === "string" &&
-          args[0].includes("Uncaught error in component [Test]")
-      )
+          args[0].includes("Uncaught error in component [Test]"),
+      ),
     ).toBe(true);
+    expect(addSpy).toHaveBeenCalledTimes(1);
     expect(addSpy).toHaveBeenCalledWith(
       "error",
-      expect.stringContaining("Uncaught error in component [Test]")
+      expect.stringContaining("Uncaught error in component [Test]"),
     );
   });
 
   describe("preliminary analysis classification", () => {
     const cases: Array<[string, string]> = [
-      ["Cannot read properties of undefined (reading 'x')", "Possible null reference error"],
+      [
+        "Failed to fetch dynamically imported module /assets/Card.js",
+        "Failed to load module chunk",
+      ],
+      [
+        "Cannot read properties of null (reading 'useState')",
+        "React Hook issue",
+      ],
+      [
+        "Cannot read properties of undefined (reading 'x')",
+        "Possible null reference error",
+      ],
       ["fakeFunction is not a function", "Function call fail"],
-      ["Invalid hook call. Hooks must be called inside a functional component body.", "React Hook issue"],
+      [
+        "Invalid hook call. Hooks must be called inside a functional component body.",
+        "React Hook issue",
+      ],
       ["Network request failed while fetching data", "Network error"],
       ["Unexpected token < in JSON at position 0", "JSON parsing error"],
       ["something entirely weird happened", "Unexpected runtime error"],
@@ -107,18 +180,19 @@ describe("ErrorBoundary UI component tests", () => {
         render(
           <ErrorBoundary name="Test">
             <Bomb shouldThrow message={message} />
-          </ErrorBoundary>
+          </ErrorBoundary>,
         );
         expect(analysisText()).toContain(expected);
       });
     }
   });
 
-  it("should recover via Try Again once the child stops throwing", () => {
+  it("should recover via Try Again once the child stops throwing and invoke onReset", () => {
+    const onReset = vi.fn();
     render(
-      <ErrorBoundary name="Test">
+      <ErrorBoundary name="Test" onReset={onReset}>
         <FlagBomb />
-      </ErrorBoundary>
+      </ErrorBoundary>,
     );
     expect(screen.queryByText("Safe Content")).not.toBeInTheDocument();
 
@@ -126,8 +200,46 @@ describe("ErrorBoundary UI component tests", () => {
     act(() => {
       fireEvent.click(screen.getByText("Try Again"));
     });
+    expect(onReset).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Safe Content")).toBeInTheDocument();
     expect(screen.queryByText("Component Crashed")).not.toBeInTheDocument();
+  });
+
+  it("should display retry limit hint after repeated failures on Try Again", () => {
+    render(
+      <ErrorBoundary name="RepeatFail" variant="card">
+        <Bomb shouldThrow message="Deterministic failure" />
+      </ErrorBoundary>,
+    );
+
+    for (let i = 0; i < MAX_AUTO_RETRY_HINT_THRESHOLD; i += 1) {
+      act(() => {
+        fireEvent.click(screen.getByText("Try Again"));
+      });
+    }
+
+    expect(
+      screen.getByText(/This module keeps failing on retry/i),
+    ).toBeInTheDocument();
+  });
+
+  it("should automatically reset error state when resetKeys change", () => {
+    let tab = "all";
+    const { rerender } = render(
+      <ErrorBoundary name="TabCard" variant="card" resetKeys={[tab]}>
+        <FlagBomb />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText("Module Unavailable")).toBeInTheDocument();
+
+    bombActive = false;
+    tab = "network";
+    rerender(
+      <ErrorBoundary name="TabCard" variant="card" resetKeys={[tab]}>
+        <FlagBomb />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText("Safe Content")).toBeInTheDocument();
   });
 
   it("should recover via Return Home and dispatch close-all-modals", () => {
@@ -137,7 +249,7 @@ describe("ErrorBoundary UI component tests", () => {
     render(
       <ErrorBoundary name="Test">
         <FlagBomb />
-      </ErrorBoundary>
+      </ErrorBoundary>,
     );
     bombActive = false;
     act(() => {
@@ -149,49 +261,52 @@ describe("ErrorBoundary UI component tests", () => {
     window.removeEventListener("close-all-modals", homeListener);
   });
 
-  it("should toggle the stack trace panel", () => {
-    render(
-      <ErrorBoundary name="Test">
-        <Bomb shouldThrow />
-      </ErrorBoundary>
-    );
-    expect(screen.queryByText("Error Stack")).not.toBeInTheDocument();
+  it("should freeze occurredAt timestamp across state toggles", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-28T01:02:03.000Z"));
+      render(
+        <ErrorBoundary name="Test">
+          <Bomb shouldThrow />
+        </ErrorBoundary>,
+      );
 
-    act(() => {
-      fireEvent.click(screen.getByText("View Stack Trace"));
-    });
-    expect(screen.getByText("Error Stack")).toBeInTheDocument();
-    expect(screen.getByText("React Component Stack")).toBeInTheDocument();
-    expect(screen.getByText("Environment Context")).toBeInTheDocument();
+      expect(screen.getByText("2026-11-28T01:02:03.000Z")).toBeInTheDocument();
 
-    act(() => {
-      fireEvent.click(screen.getByText("Hide Stack Trace"));
-    });
-    expect(screen.queryByText("Error Stack")).not.toBeInTheDocument();
+      vi.setSystemTime(new Date("2026-11-28T09:09:09.000Z"));
+      act(() => {
+        fireEvent.click(screen.getByText("View Stack Trace"));
+      });
+
+      expect(screen.getAllByText("2026-11-28T01:02:03.000Z").length).toBeGreaterThanOrEqual(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("should copy error details and reset the copied state after 2s", () => {
+  it("should copy error details asynchronously and reset after 2s", async () => {
     vi.useFakeTimers();
     try {
       render(
         <ErrorBoundary name="Test">
           <Bomb shouldThrow />
-        </ErrorBoundary>
+        </ErrorBoundary>,
       );
       act(() => {
         fireEvent.click(screen.getByText("View Stack Trace"));
       });
-      act(() => {
+      await act(async () => {
         fireEvent.click(screen.getByText("Copy Error Details"));
+        await Promise.resolve();
       });
 
       expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1);
-      const copiedText = (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mock
-        .calls[0][0] as string;
+      const copiedText = (
+        navigator.clipboard.writeText as ReturnType<typeof vi.fn>
+      ).mock.calls[0][0] as string;
       expect(copiedText).toContain("--- Error Details ---");
       expect(copiedText).toContain("Component: Test");
       expect(copiedText).toContain("Test Error");
-      expect(copiedText).toContain("User Agent:");
 
       expect(screen.getByText("Copied!")).toBeInTheDocument();
 
@@ -204,125 +319,148 @@ describe("ErrorBoundary UI component tests", () => {
     }
   });
 
-  it("should keep storage untouched when cache clear is cancelled", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("should show Copy Failed when clipboard write rejects", async () => {
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
+      new Error("Permission denied"),
+    );
+
+    render(
+      <ErrorBoundary name="Test">
+        <Bomb shouldThrow />
+      </ErrorBoundary>,
+    );
+    act(() => {
+      fireEvent.click(screen.getByText("View Stack Trace"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("Copy Error Details"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Copy Failed")).toBeInTheDocument();
+  });
+
+  it("should require inline confirmation before clearing cache and never call window.confirm", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
     localStorage.setItem("keep", "me");
     sessionStorage.setItem("keep", "me");
 
     render(
       <ErrorBoundary name="Test">
         <Bomb shouldThrow />
-      </ErrorBoundary>
+      </ErrorBoundary>,
     );
+
     act(() => {
       fireEvent.click(screen.getByText("Clear Cache & Reload"));
     });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Clear all local settings, cached assets, and reload?"),
+    ).toBeInTheDocument();
 
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("clear cache and reload")
-    );
+    act(() => {
+      fireEvent.click(screen.getByText("Cancel"));
+    });
     expect(localStorage.getItem("keep")).toBe("me");
     expect(sessionStorage.getItem("keep")).toBe("me");
-  });
 
-  it("should clear storage when cache clear is confirmed", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    localStorage.setItem("wipe", "1");
-    sessionStorage.setItem("wipe", "1");
-
-    render(
-      <ErrorBoundary name="Test">
-        <Bomb shouldThrow />
-      </ErrorBoundary>
-    );
     act(() => {
       fireEvent.click(screen.getByText("Clear Cache & Reload"));
     });
+    await act(async () => {
+      fireEvent.click(screen.getByText("Confirm Clear"));
+      await Promise.resolve();
+    });
 
-    expect(localStorage.getItem("wipe")).toBeNull();
-    expect(sessionStorage.getItem("wipe")).toBeNull();
+    expect(localStorage.getItem("keep")).toBeNull();
+    expect(sessionStorage.getItem("keep")).toBeNull();
   });
 
-  describe("RootApp global listeners", () => {
-    it("should capture real window errors when name is RootApp", () => {
+  describe("RootApp global async error & rejection triage", () => {
+    it("should surface non-blocking Toast notification without crashing RootApp on global errors", () => {
+      const onAsyncError = vi.fn();
       render(
-        <ErrorBoundary name="RootApp">
-          <Bomb />
-        </ErrorBoundary>
+        <ErrorBoundary name="RootApp" onAsyncError={onAsyncError}>
+          <ToastProvider>
+            <Bomb />
+          </ToastProvider>
+        </ErrorBoundary>,
       );
+
       act(() => {
         window.dispatchEvent(
           new ErrorEvent("error", {
-            message: "Boom from global",
-            error: new Error("Boom from global"),
-          })
+            message: "Boom from async probe",
+            error: new Error("Boom from async probe"),
+          }),
         );
       });
-      expect(screen.getByText("Boom from global")).toBeInTheDocument();
-      expect(screen.queryByText("Safe Content")).not.toBeInTheDocument();
+
+      expect(onAsyncError).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Safe Content")).toBeInTheDocument();
+      expect(screen.queryByText("Component Crashed")).not.toBeInTheDocument();
+      expect(screen.getByText("Background Script Error")).toBeInTheDocument();
+      expect(screen.getByText(/Boom from async probe/)).toBeInTheDocument();
     });
 
-    it("should ignore whitelisted noise messages", () => {
+    it("should ignore whitelisted noise messages and throttle repeated async errors", () => {
+      const onAsyncError = vi.fn();
       render(
-        <ErrorBoundary name="RootApp">
-          <Bomb />
-        </ErrorBoundary>
+        <ErrorBoundary name="RootApp" onAsyncError={onAsyncError}>
+          <ToastProvider>
+            <Bomb />
+          </ToastProvider>
+        </ErrorBoundary>,
       );
+
       for (const noise of [
         "vconsole init failed",
         "WebSocket closed without opened",
         "Script error.",
         "ResizeObserver loop limit exceeded",
+        "Transition was skipped",
       ]) {
         act(() => {
           window.dispatchEvent(new ErrorEvent("error", { message: noise }));
         });
       }
+      expect(onAsyncError).not.toHaveBeenCalled();
+
+      act(() => {
+        const ev1 = new Event("unhandledrejection");
+        Object.defineProperty(ev1, "reason", {
+          value: new Error("Promise exploded"),
+        });
+        window.dispatchEvent(ev1);
+
+        const ev2 = new Event("unhandledrejection");
+        Object.defineProperty(ev2, "reason", {
+          value: new Error("Promise exploded"),
+        });
+        window.dispatchEvent(ev2);
+      });
+
+      expect(onAsyncError).toHaveBeenCalledTimes(1);
       expect(screen.getByText("Safe Content")).toBeInTheDocument();
-      expect(screen.queryByText("Component Crashed")).not.toBeInTheDocument();
     });
 
     it("should ignore window errors when name is not RootApp", () => {
+      const onAsyncError = vi.fn();
       render(
-        <ErrorBoundary name="SomeModule">
+        <ErrorBoundary name="SomeModule" onAsyncError={onAsyncError}>
           <Bomb />
-        </ErrorBoundary>
+        </ErrorBoundary>,
       );
       act(() => {
         window.dispatchEvent(
-          new ErrorEvent("error", { message: "Not my job", error: new Error("Not my job") })
+          new ErrorEvent("error", {
+            message: "Not my job",
+            error: new Error("Not my job"),
+          }),
         );
       });
-      expect(screen.getByText("Safe Content")).toBeInTheDocument();
-    });
-
-    it("should capture unhandled rejections when name is RootApp", () => {
-      render(
-        <ErrorBoundary name="RootApp">
-          <Bomb />
-        </ErrorBoundary>
-      );
-      act(() => {
-        const ev = new Event("unhandledrejection");
-        Object.defineProperty(ev, "reason", { value: new Error("Promise exploded") });
-        window.dispatchEvent(ev);
-      });
-      expect(screen.getByText("Promise exploded")).toBeInTheDocument();
-    });
-
-    it("should ignore whitelisted rejection noise", () => {
-      render(
-        <ErrorBoundary name="RootApp">
-          <Bomb />
-        </ErrorBoundary>
-      );
-      act(() => {
-        const ev = new Event("unhandledrejection");
-        Object.defineProperty(ev, "reason", {
-          value: new Error("WebSocket closed without opened"),
-        });
-        window.dispatchEvent(ev);
-      });
+      expect(onAsyncError).not.toHaveBeenCalled();
       expect(screen.getByText("Safe Content")).toBeInTheDocument();
     });
   });

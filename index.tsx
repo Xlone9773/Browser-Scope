@@ -6,26 +6,22 @@ import './index.css';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastProvider } from './components/ui/Toast';
 import { networkLogger } from './utils/networkLogger';
+import { isIgnoredGlobalError } from './utils/errorBoundary';
 
 // Initialize network request logger
 networkLogger.init();
 
-// Suppress specific errors that might leak to the console
+// Suppress specific noise errors before they leak into third-party consoles
 window.addEventListener('error', (e) => {
-    if (e.message && (e.message.includes('VConsole is not defined') || e.message.includes('vconsole') || e.message.includes('WebSocket closed without opened'))) {
+    const msg = e.message || (e.error instanceof Error ? e.error.message : '');
+    if (isIgnoredGlobalError(msg)) {
         e.preventDefault();
         e.stopImmediatePropagation();
     }
 });
 window.addEventListener('unhandledrejection', (e) => {
     const msg = e.reason instanceof Error ? e.reason.message : String(e.reason);
-    const lowerMsg = msg.toLowerCase();
-    if (
-        msg.includes('VConsole is not defined') ||
-        msg.includes('vconsole') ||
-        msg.includes('WebSocket closed without opened') ||
-        lowerMsg.includes('transition was skipped')
-    ) {
+    if (isIgnoredGlobalError(msg)) {
         e.preventDefault();
         e.stopImmediatePropagation();
     }
