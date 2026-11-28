@@ -4,7 +4,12 @@ import { Database, Activity, Sliders, Monitor, Terminal, Loader2, Package, Layer
 import { Translation, Language } from '../utils/i18n/types';
 import { Modal } from './ui/Modal';
 import { ProgressiveBlur } from './ui/ProgressiveBlur';
-import { resolveProgressiveBlurState, supportsProgressiveBlur } from '../utils/progressiveBlur';
+import {
+    InterfaceMaterial,
+    resolveInterfaceMaterialState,
+    supportsBackdropFilter,
+    supportsProgressiveBlur,
+} from '../utils/progressiveBlur';
 
 import { SelectColor } from './ui/Select';
 import type { ModuleState } from './settings/ModulesTab';
@@ -35,6 +40,8 @@ interface SettingsModalProps {
   setTimeFormat: (format: '12' | '24') => void;
   disableBlur: boolean;
   toggleDisableBlur: (value: boolean) => void;
+  interfaceMaterial?: InterfaceMaterial;
+  updateInterfaceMaterial?: (material: InterfaceMaterial) => void;
   enableProgressiveBlur?: boolean;
   toggleEnableProgressiveBlur?: (value: boolean) => void;
   disableAnimations: boolean;
@@ -113,6 +120,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTimeFormat,
     disableBlur,
     toggleDisableBlur,
+    interfaceMaterial,
+    updateInterfaceMaterial,
     enableProgressiveBlur = true,
     toggleEnableProgressiveBlur,
     disableAnimations,
@@ -231,14 +240,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Access structured settings
   const settings = t.settings;
 
+  const isBackdropSupported = useMemo(() => supportsBackdropFilter(), []);
   const isProgressiveBlurSupported = useMemo(() => supportsProgressiveBlur(), []);
-  const progressiveBlurState = resolveProgressiveBlurState({
-      isSupported: isProgressiveBlurSupported,
+  const requestedMaterial: InterfaceMaterial =
+      interfaceMaterial ?? (enableProgressiveBlur ? 'progressive' : 'opaque');
+  const materialState = resolveInterfaceMaterialState({
+      isBackdropSupported,
+      isProgressiveSupported: isProgressiveBlurSupported,
       disableBlur,
-      enableProgressiveBlur,
+      interfaceMaterial: requestedMaterial,
   });
-  const isMobileProgressiveActive = progressiveBlurState.isEffectActive;
-  const mobileActiveTabBg = isMobileProgressiveActive
+  const isMobileProgressiveActive = materialState.effectiveMaterial === 'progressive';
+  const isMobileBlurActive =
+      materialState.effectiveMaterial === 'progressive' ||
+      materialState.effectiveMaterial === 'backdrop';
+  const mobileActiveTabBg = isMobileBlurActive
       ? 'bg-white/75 dark:bg-slate-800/75 md:bg-white md:dark:bg-slate-800 md:shadow-none'
       : 'bg-white dark:bg-slate-800 shadow-sm md:shadow-none';
 
@@ -264,7 +280,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {/* Navigation Tabs (Mobile floating progressive-blur backdrop; Desktop left sidebar unchanged) */}
                       <div className="absolute inset-x-0 top-0 z-20 md:static md:z-auto md:w-56 md:shrink-0 md:border-r md:border-slate-100 md:dark:border-slate-700 md:bg-slate-50 md:dark:bg-slate-900/50">
                           <ProgressiveBlur
-                              enabled={enableProgressiveBlur}
+                              material={requestedMaterial}
                               disabled={disableBlur}
                               baseBlur={0}
                               maxBlur={14}
@@ -276,6 +292,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       ? 'md:hidden absolute inset-x-0 top-0 -bottom-8'
                                       : 'md:hidden absolute inset-0'
                               }
+                              backdropClassName="border-b border-slate-100/80 dark:border-slate-700/80"
                               fallbackClassName="border-b border-slate-100 dark:border-slate-700"
                           />
                           <div
@@ -425,6 +442,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               toggleGlobalHideScrollbar={toggleGlobalHideScrollbar}
                               disableBlur={disableBlur}
                               toggleDisableBlur={toggleDisableBlur}
+                              interfaceMaterial={requestedMaterial}
+                              updateInterfaceMaterial={updateInterfaceMaterial}
                               enableProgressiveBlur={enableProgressiveBlur}
                               toggleEnableProgressiveBlur={toggleEnableProgressiveBlur}
                               disableAnimations={disableAnimations}

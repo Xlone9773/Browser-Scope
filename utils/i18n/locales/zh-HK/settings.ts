@@ -110,10 +110,16 @@ export const settings = {
             title: "停用模糊",
             desc: "停用模糊特效與透明度以提升介面流暢度（減少 GPU 消耗）。"
         },
-        progressiveBlur: {
-            title: "漸進模糊",
-            desc: "為首頁搜尋列、導覽列及設定懸浮 Tab 背板啟用多層漸進背景模糊。",
-            unsupportedHint: "當前瀏覽器不支援 backdrop-filter 與 mask-image 漸進模糊合成，已鎖定為實體背板。",
+        interfaceMaterial: {
+            title: "介面材質",
+            desc: "切換首頁搜尋列、導覽列及彈窗懸浮背板的介面材質效果。",
+            options: {
+                opaque: "不透明",
+                backdrop: "背板模糊",
+                progressive: "漸進模糊"
+            },
+            unsupportedBackdropHint: "當前瀏覽器不支援 backdrop-filter 背景模糊合成，已鎖定為不透明實體背板。",
+            unsupportedProgressiveHint: "當前瀏覽器不支援 mask-image 漸進模糊合成，僅可使用不透明或背板模糊材質。",
             disabledByBlurHint: "已隨全域「停用模糊」同步關閉，當前退回為不透明實體背板。"
         },
         animations: {

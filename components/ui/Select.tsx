@@ -20,6 +20,7 @@ export interface SelectProps {
     className?: string;
     fullWidth?: boolean;
     size?: 'sm' | 'md';
+    ariaLabel?: string;
 }
 
 export const Select: React.FC<SelectProps> = ({
@@ -30,7 +31,8 @@ export const Select: React.FC<SelectProps> = ({
     disabled = false,
     className = '',
     fullWidth = true,
-    size = 'md'
+    size = 'md',
+    ariaLabel
 }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [isVisible, setIsVisible] = useState(false);
@@ -229,6 +231,9 @@ export const Select: React.FC<SelectProps> = ({
                 ref={buttonRef}
                 onClick={toggleOpen}
                 disabled={disabled}
+                aria-label={ariaLabel}
+                aria-haspopup="listbox"
+                aria-expanded={isOpen}
                 className={`
                     relative flex items-center justify-between gap-2
                     bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 rounded-lg

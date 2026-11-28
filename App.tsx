@@ -46,8 +46,8 @@ const App: React.FC = () => {
     updateTimeFormat,
     disableBlur,
     toggleDisableBlur,
-    enableProgressiveBlur,
-    toggleEnableProgressiveBlur,
+    interfaceMaterial,
+    updateInterfaceMaterial,
     disableAnimations,
     toggleDisableAnimations,
     disableTabAnimations,
@@ -841,8 +841,8 @@ const App: React.FC = () => {
         setTimeFormat={updateTimeFormat}
         disableBlur={disableBlur}
         toggleDisableBlur={toggleDisableBlur}
-        enableProgressiveBlur={enableProgressiveBlur}
-        toggleEnableProgressiveBlur={toggleEnableProgressiveBlur}
+        interfaceMaterial={interfaceMaterial}
+        updateInterfaceMaterial={updateInterfaceMaterial}
         disableAnimations={disableAnimations}
         toggleDisableAnimations={toggleDisableAnimations}
         disableTabAnimations={disableTabAnimations}
@@ -998,7 +998,7 @@ const App: React.FC = () => {
               activeTabRef={activeTabRef}
               themeColor={themeColor}
               disableBlur={disableBlur}
-              enableProgressiveBlur={enableProgressiveBlur}
+              interfaceMaterial={interfaceMaterial}
               t={t}
             />
 

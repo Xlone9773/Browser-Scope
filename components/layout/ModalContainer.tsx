@@ -5,6 +5,7 @@ import { FloatingWindow } from "../ui/FloatingWindow";
 import { ModuleState } from "../settings/ModulesTab";
 import { Translation, Language } from "../../utils/i18n/types";
 import { BrowserData } from "../../types";
+import type { InterfaceMaterial } from "../../utils/progressiveBlur";
 
 interface ModalContainerProps {
   visibility: Record<string, boolean>;
@@ -27,6 +28,8 @@ interface ModalContainerProps {
   setTimeFormat: (format: "12" | "24") => void;
   disableBlur: boolean;
   toggleDisableBlur: (disable: boolean) => void;
+  interfaceMaterial?: InterfaceMaterial;
+  updateInterfaceMaterial?: (material: InterfaceMaterial) => void;
   enableProgressiveBlur?: boolean;
   toggleEnableProgressiveBlur?: (enable: boolean) => void;
   disableAnimations: boolean;
@@ -110,6 +113,8 @@ export const ModalContainer: React.FC<ModalContainerProps> = ({
   setTimeFormat,
   disableBlur,
   toggleDisableBlur,
+  interfaceMaterial,
+  updateInterfaceMaterial,
   enableProgressiveBlur,
   toggleEnableProgressiveBlur,
   disableAnimations,
@@ -277,6 +282,7 @@ export const ModalContainer: React.FC<ModalContainerProps> = ({
                 onClose={() => close("about")}
                 t={t.aboutModal}
                 disableBlur={disableBlur}
+                interfaceMaterial={interfaceMaterial}
                 enableProgressiveBlur={enableProgressiveBlur}
               />,
             )
@@ -335,6 +341,8 @@ export const ModalContainer: React.FC<ModalContainerProps> = ({
                 setTimeFormat={setTimeFormat}
                 disableBlur={disableBlur}
                 toggleDisableBlur={toggleDisableBlur}
+                interfaceMaterial={interfaceMaterial}
+                updateInterfaceMaterial={updateInterfaceMaterial}
                 enableProgressiveBlur={enableProgressiveBlur}
                 toggleEnableProgressiveBlur={toggleEnableProgressiveBlur}
                 disableAnimations={disableAnimations}

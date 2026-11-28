@@ -1,5 +1,7 @@
 import type React from 'react';
 
+export type InterfaceMaterial = 'opaque' | 'backdrop' | 'progressive';
+
 export type ProgressiveBlurDirection = 'to bottom' | 'to top' | 'to left' | 'to right';
 
 export interface ProgressiveBlurCssOptions {
@@ -25,6 +27,22 @@ export interface ProgressiveBlurResolution {
   isEffectActive: boolean;
 }
 
+export interface InterfaceMaterialStateInput {
+  isBackdropSupported: boolean;
+  isProgressiveSupported: boolean;
+  disableBlur: boolean;
+  interfaceMaterial: InterfaceMaterial;
+}
+
+export interface InterfaceMaterialResolution {
+  isBackdropSupported: boolean;
+  isProgressiveSupported: boolean;
+  isBlockedByDisableBlur: boolean;
+  isControlDisabled: boolean;
+  selectedMaterial: InterfaceMaterial;
+  effectiveMaterial: InterfaceMaterial;
+}
+
 export type ProgressiveBlurCssVarStyle = React.CSSProperties &
   Record<`--pb-${string}`, string>;
 
@@ -36,15 +54,42 @@ const parseStopPercent = (value: string, fallback: number): number => {
   return Math.min(100, Math.max(0, parsed));
 };
 
+const getSupportsChecker = (
+  supportsFn?: CssSupportsChecker | null,
+): CssSupportsChecker | null => {
+  if (supportsFn === null) return null;
+  if (supportsFn) return supportsFn;
+  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+    return (prop: string, val: string) => CSS.supports(prop, val);
+  }
+  return null;
+};
+
+export const isValidInterfaceMaterial = (
+  value: unknown,
+): value is InterfaceMaterial =>
+  value === 'opaque' || value === 'backdrop' || value === 'progressive';
+
+export const supportsBackdropFilter = (
+  supportsFn?: CssSupportsChecker | null,
+): boolean => {
+  const checker = getSupportsChecker(supportsFn);
+  if (!checker) return false;
+
+  try {
+    return (
+      checker('backdrop-filter', 'blur(1px)') ||
+      checker('-webkit-backdrop-filter', 'blur(1px)')
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const supportsProgressiveBlur = (
   supportsFn?: CssSupportsChecker | null,
 ): boolean => {
-  const checker =
-    supportsFn ??
-    (typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
-      ? (prop: string, val: string) => CSS.supports(prop, val)
-      : null);
-
+  const checker = getSupportsChecker(supportsFn);
   if (!checker) return false;
 
   try {
@@ -59,6 +104,32 @@ export const supportsProgressiveBlur = (
   } catch {
     return false;
   }
+};
+
+export const resolveInterfaceMaterialState = ({
+  isBackdropSupported,
+  isProgressiveSupported,
+  disableBlur,
+  interfaceMaterial,
+}: InterfaceMaterialStateInput): InterfaceMaterialResolution => {
+  const isBlockedByDisableBlur = disableBlur;
+  const isControlDisabled = !isBackdropSupported || disableBlur;
+
+  let effectiveMaterial: InterfaceMaterial = interfaceMaterial;
+  if (disableBlur || !isBackdropSupported || interfaceMaterial === 'opaque') {
+    effectiveMaterial = 'opaque';
+  } else if (interfaceMaterial === 'progressive' && !isProgressiveSupported) {
+    effectiveMaterial = 'backdrop';
+  }
+
+  return {
+    isBackdropSupported,
+    isProgressiveSupported,
+    isBlockedByDisableBlur,
+    isControlDisabled,
+    selectedMaterial: interfaceMaterial,
+    effectiveMaterial,
+  };
 };
 
 export const resolveProgressiveBlurState = ({

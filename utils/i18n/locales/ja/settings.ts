@@ -109,10 +109,16 @@ export const settings = {
             title: "ブラーを無効化",
             desc: "ブラー効果と透明度を無効にし、UIの滑らかさを向上させます。"
         },
-        progressiveBlur: {
-            title: "プログレッシブブラー",
-            desc: "検索バーやフローティングナビゲーションタブの背面に多層グラデーションの背景ぼかしを適用します。",
-            unsupportedHint: "ご利用のブラウザは backdrop-filter と mask-image の合成に対応していないため有効化できません。",
+        interfaceMaterial: {
+            title: "インターフェース材質",
+            desc: "検索バー、ナビゲーションタブ、スクロールオーバーレイの背景材質を切り替えます。",
+            options: {
+                opaque: "不透明",
+                backdrop: "バックドロップブラー",
+                progressive: "プログレッシブブラー"
+            },
+            unsupportedBackdropHint: "ご利用のブラウザは backdrop-filter 合成に対応していないため、不透明パネルに固定されています。",
+            unsupportedProgressiveHint: "ご利用のブラウザは mask-image プログレッシブブラー合成に対応していないため、不透明またはバックドロップブラーのみ選択できます。",
             disabledByBlurHint: "「ブラーを無効化」が有効なため連動停止し、不透明な背面パネルへフォールバックしています。"
         },
         animations: {

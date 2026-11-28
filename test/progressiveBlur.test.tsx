@@ -12,11 +12,14 @@ import { SearchBarAndTabs } from '../components/layout/SearchBarAndTabs';
 import { en } from '../utils/i18n/en';
 import {
   buildProgressiveBlurCssVars,
+  isValidInterfaceMaterial,
+  resolveInterfaceMaterialState,
   resolveProgressiveBlurState,
+  supportsBackdropFilter,
   supportsProgressiveBlur,
 } from '../utils/progressiveBlur';
 
-describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarAndTabs', () => {
+describe('InterfaceMaterial (Opaque / Backdrop Blur / Progressive Blur), Settings & Surfaces', () => {
   const originalCss = globalThis.CSS;
   const originalScrollIntoView = Element.prototype.scrollIntoView;
 
@@ -34,79 +37,125 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
     }
   });
 
-  it('detects progressive blur support only when both backdrop-filter and mask-image are supported', () => {
-    expect(supportsProgressiveBlur(null)).toBe(false);
+  it('detects backdrop-filter and progressive-blur support independently', () => {
+    expect(supportsBackdropFilter(null)).toBe(false);
+    expect(supportsBackdropFilter((prop) => prop === 'backdrop-filter')).toBe(true);
+    expect(supportsBackdropFilter((prop) => prop === '-webkit-backdrop-filter')).toBe(true);
+    expect(supportsBackdropFilter((prop) => prop === 'mask-image')).toBe(false);
 
+    expect(supportsProgressiveBlur(null)).toBe(false);
     expect(
       supportsProgressiveBlur((prop) => prop === 'backdrop-filter' || prop === 'mask-image'),
     ).toBe(true);
-
     expect(
       supportsProgressiveBlur(
         (prop) => prop === '-webkit-backdrop-filter' || prop === '-webkit-mask-image',
       ),
     ).toBe(true);
-
     expect(supportsProgressiveBlur((prop) => prop === 'backdrop-filter')).toBe(false);
     expect(supportsProgressiveBlur((prop) => prop === 'mask-image')).toBe(false);
   });
 
-  it('enforces fallback and grayed-out toggle states for unsupported browsers and global disableBlur', () => {
+  it('validates interface material values and resolves tri-state capability matrix', () => {
+    expect(isValidInterfaceMaterial('opaque')).toBe(true);
+    expect(isValidInterfaceMaterial('backdrop')).toBe(true);
+    expect(isValidInterfaceMaterial('progressive')).toBe(true);
+    expect(isValidInterfaceMaterial('glass')).toBe(false);
+    expect(isValidInterfaceMaterial(null)).toBe(false);
+
     expect(
-      resolveProgressiveBlurState({
-        isSupported: false,
+      resolveInterfaceMaterialState({
+        isBackdropSupported: true,
+        isProgressiveSupported: true,
         disableBlur: false,
-        enableProgressiveBlur: true,
+        interfaceMaterial: 'progressive',
       }),
     ).toEqual({
-      isSupported: false,
+      isBackdropSupported: true,
+      isProgressiveSupported: true,
       isBlockedByDisableBlur: false,
-      isToggleDisabled: true,
-      isSwitchChecked: false,
-      isEffectActive: false,
+      isControlDisabled: false,
+      selectedMaterial: 'progressive',
+      effectiveMaterial: 'progressive',
     });
 
     expect(
-      resolveProgressiveBlurState({
-        isSupported: true,
+      resolveInterfaceMaterialState({
+        isBackdropSupported: true,
+        isProgressiveSupported: true,
+        disableBlur: false,
+        interfaceMaterial: 'backdrop',
+      }).effectiveMaterial,
+    ).toBe('backdrop');
+
+    expect(
+      resolveInterfaceMaterialState({
+        isBackdropSupported: true,
+        isProgressiveSupported: true,
+        disableBlur: false,
+        interfaceMaterial: 'opaque',
+      }).effectiveMaterial,
+    ).toBe('opaque');
+
+    // Graceful degradation when mask-image is missing but backdrop-filter works
+    expect(
+      resolveInterfaceMaterialState({
+        isBackdropSupported: true,
+        isProgressiveSupported: false,
+        disableBlur: false,
+        interfaceMaterial: 'progressive',
+      }),
+    ).toEqual({
+      isBackdropSupported: true,
+      isProgressiveSupported: false,
+      isBlockedByDisableBlur: false,
+      isControlDisabled: false,
+      selectedMaterial: 'progressive',
+      effectiveMaterial: 'backdrop',
+    });
+
+    // Browser has no backdrop-filter support
+    expect(
+      resolveInterfaceMaterialState({
+        isBackdropSupported: false,
+        isProgressiveSupported: false,
+        disableBlur: false,
+        interfaceMaterial: 'backdrop',
+      }),
+    ).toEqual({
+      isBackdropSupported: false,
+      isProgressiveSupported: false,
+      isBlockedByDisableBlur: false,
+      isControlDisabled: true,
+      selectedMaterial: 'backdrop',
+      effectiveMaterial: 'opaque',
+    });
+
+    // Global disableBlur suspends both backdrop and progressive materials
+    expect(
+      resolveInterfaceMaterialState({
+        isBackdropSupported: true,
+        isProgressiveSupported: true,
         disableBlur: true,
-        enableProgressiveBlur: true,
+        interfaceMaterial: 'backdrop',
       }),
     ).toEqual({
-      isSupported: true,
+      isBackdropSupported: true,
+      isProgressiveSupported: true,
       isBlockedByDisableBlur: true,
-      isToggleDisabled: true,
-      isSwitchChecked: false,
-      isEffectActive: false,
+      isControlDisabled: true,
+      selectedMaterial: 'backdrop',
+      effectiveMaterial: 'opaque',
     });
 
+    // Legacy progressive state helper compatibility
     expect(
       resolveProgressiveBlurState({
         isSupported: true,
         disableBlur: false,
         enableProgressiveBlur: true,
-      }),
-    ).toEqual({
-      isSupported: true,
-      isBlockedByDisableBlur: false,
-      isToggleDisabled: false,
-      isSwitchChecked: true,
-      isEffectActive: true,
-    });
-
-    expect(
-      resolveProgressiveBlurState({
-        isSupported: true,
-        disableBlur: false,
-        enableProgressiveBlur: false,
-      }),
-    ).toEqual({
-      isSupported: true,
-      isBlockedByDisableBlur: false,
-      isToggleDisabled: false,
-      isSwitchChecked: false,
-      isEffectActive: false,
-    });
+      }).isEffectActive,
+    ).toBe(true);
   });
 
   it('builds clamped CSS variables with staggered feather stops strictly inside bounds', () => {
@@ -127,7 +176,7 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
     expect(parseFloat(vars['--pb-peak-end'])).toBeLessThan(98);
   });
 
-  it('renders staggered feathered + peak + scrim layers when active, and opaque fallback when disabled or unsupported', () => {
+  it('renders progressive, backdrop, and opaque layers distinctly and obeys disabled override', () => {
     Object.defineProperty(globalThis, 'CSS', {
       value: { supports: () => true },
       configurable: true,
@@ -135,7 +184,7 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
     });
 
     const { container, rerender } = render(
-      <ProgressiveBlur enabled={true} disabled={false} baseBlur={0} maxBlur={14} />,
+      <ProgressiveBlur material="progressive" disabled={false} baseBlur={0} maxBlur={14} />,
     );
 
     expect(container.querySelector('[data-progressive-blur="active"]')).not.toBeNull();
@@ -144,23 +193,31 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
     expect(container.querySelector('.progressive-blur-layer')).not.toBeNull();
     expect(container.querySelector('.progressive-blur-scrim')).not.toBeNull();
 
-    rerender(<ProgressiveBlur enabled={true} disabled={true} baseBlur={2} maxBlur={14} />);
-    expect(container.querySelector('[data-progressive-blur="active"]')).toBeNull();
+    rerender(
+      <ProgressiveBlur
+        material="backdrop"
+        disabled={false}
+        maxBlur={14}
+        backdropClassName="border-b"
+      />,
+    );
+    const backdropEl = container.querySelector('[data-progressive-blur="backdrop"]');
+    expect(backdropEl).not.toBeNull();
+    expect(backdropEl?.className).toContain('progressive-blur-backdrop');
+    expect(backdropEl?.className).toContain('border-b');
+    expect(container.querySelector('.progressive-blur-feather')).toBeNull();
+
+    rerender(<ProgressiveBlur material="backdrop" disabled={true} maxBlur={14} />);
+    expect(container.querySelector('[data-progressive-blur="backdrop"]')).toBeNull();
     expect(container.querySelector('[data-progressive-blur="fallback"]')).not.toBeNull();
 
-    rerender(<ProgressiveBlur enabled={false} disabled={false} />);
+    rerender(<ProgressiveBlur material="opaque" disabled={false} />);
     expect(container.querySelector('[data-progressive-blur="fallback"]')).not.toBeNull();
   });
 
-  it('AppearanceTab gray-locks Progressive Blur switch when unsupported and follows disableBlur', async () => {
+  it('AppearanceTab renders Interface Material dropdown, switches 3 materials, and enforces capability & disableBlur rules', async () => {
     const { AppearanceTab } = await import('../components/settings/AppearanceTab');
-    const togglePB = vi.fn();
-
-    Object.defineProperty(globalThis, 'CSS', {
-      value: { supports: () => false },
-      configurable: true,
-      writable: true,
-    });
+    const updateMaterial = vi.fn();
 
     const baseProps = {
       t: en.settings.general,
@@ -176,8 +233,8 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
       toggleGlobalHideScrollbar: vi.fn(),
       disableBlur: false,
       toggleDisableBlur: vi.fn(),
-      enableProgressiveBlur: true,
-      toggleEnableProgressiveBlur: togglePB,
+      interfaceMaterial: 'progressive' as const,
+      updateInterfaceMaterial: updateMaterial,
       disableAnimations: false,
       toggleDisableAnimations: vi.fn(),
       disableTabAnimations: false,
@@ -208,22 +265,60 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
       toggleFontFix: vi.fn(),
     };
 
+    // 1. No backdrop-filter support -> locked to opaque & disabled
+    Object.defineProperty(globalThis, 'CSS', {
+      value: { supports: () => false },
+      configurable: true,
+      writable: true,
+    });
+
     const { unmount } = render(
       <ToastProvider>
         <AppearanceTab {...baseProps} />
       </ToastProvider>,
     );
-    const pbSwitchUnsupported = screen.getByRole('switch', {
-      name: en.settings.general.progressiveBlur.title,
+    const materialSelectUnsupported = screen.getByRole('button', {
+      name: en.settings.general.interfaceMaterial.title,
     });
-    expect(pbSwitchUnsupported).toBeDisabled();
-    expect(pbSwitchUnsupported).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText(en.settings.general.progressiveBlur.unsupportedHint)).toBeInTheDocument();
-    fireEvent.click(pbSwitchUnsupported);
-    expect(togglePB).not.toHaveBeenCalled();
-
+    expect(materialSelectUnsupported).toBeDisabled();
+    expect(materialSelectUnsupported).toHaveTextContent(
+      en.settings.general.interfaceMaterial.options.opaque,
+    );
+    expect(
+      screen.getByText(en.settings.general.interfaceMaterial.unsupportedBackdropHint),
+    ).toBeInTheDocument();
     unmount();
 
+    // 2. Backdrop supported but mask-image missing -> dropdown active, Progressive option disabled
+    Object.defineProperty(globalThis, 'CSS', {
+      value: { supports: (prop: string) => prop === 'backdrop-filter' },
+      configurable: true,
+      writable: true,
+    });
+
+    const { unmount: unmountPartial } = render(
+      <ToastProvider>
+        <AppearanceTab {...baseProps} interfaceMaterial="progressive" />
+      </ToastProvider>,
+    );
+    const materialSelectPartial = screen.getByRole('button', {
+      name: en.settings.general.interfaceMaterial.title,
+    });
+    expect(materialSelectPartial).not.toBeDisabled();
+    expect(materialSelectPartial).toHaveTextContent(
+      en.settings.general.interfaceMaterial.options.backdrop,
+    );
+    expect(
+      screen.getByText(en.settings.general.interfaceMaterial.unsupportedProgressiveHint),
+    ).toBeInTheDocument();
+    fireEvent.click(materialSelectPartial);
+    const progressiveDisabledOpt = screen.getByRole('button', {
+      name: en.settings.general.interfaceMaterial.options.progressive,
+    });
+    expect(progressiveDisabledOpt).toBeDisabled();
+    unmountPartial();
+
+    // 3. Full support -> switch between Backdrop Blur and Opaque, then check disableBlur lock
     Object.defineProperty(globalThis, 'CSS', {
       value: { supports: () => true },
       configurable: true,
@@ -232,31 +327,51 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
 
     const { rerender } = render(
       <ToastProvider>
-        <AppearanceTab {...baseProps} />
+        <AppearanceTab {...baseProps} interfaceMaterial="progressive" />
       </ToastProvider>,
     );
-    const pbSwitchSupported = screen.getByRole('switch', {
-      name: en.settings.general.progressiveBlur.title,
+    const materialSelectSupported = screen.getByRole('button', {
+      name: en.settings.general.interfaceMaterial.title,
     });
-    expect(pbSwitchSupported).not.toBeDisabled();
-    expect(pbSwitchSupported).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(pbSwitchSupported);
-    expect(togglePB).toHaveBeenCalledWith(false);
+    expect(materialSelectSupported).not.toBeDisabled();
+    expect(materialSelectSupported).toHaveTextContent(
+      en.settings.general.interfaceMaterial.options.progressive,
+    );
+
+    fireEvent.click(materialSelectSupported);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: en.settings.general.interfaceMaterial.options.backdrop,
+      }),
+    );
+    expect(updateMaterial).toHaveBeenCalledWith('backdrop');
+
+    fireEvent.click(materialSelectSupported);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: en.settings.general.interfaceMaterial.options.opaque,
+      }),
+    );
+    expect(updateMaterial).toHaveBeenCalledWith('opaque');
 
     rerender(
       <ToastProvider>
-        <AppearanceTab {...baseProps} disableBlur={true} />
+        <AppearanceTab {...baseProps} disableBlur={true} interfaceMaterial="progressive" />
       </ToastProvider>,
     );
-    const pbSwitchPaused = screen.getByRole('switch', {
-      name: en.settings.general.progressiveBlur.title,
+    const materialSelectPaused = screen.getByRole('button', {
+      name: en.settings.general.interfaceMaterial.title,
     });
-    expect(pbSwitchPaused).toBeDisabled();
-    expect(pbSwitchPaused).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText(en.settings.general.progressiveBlur.disabledByBlurHint)).toBeInTheDocument();
+    expect(materialSelectPaused).toBeDisabled();
+    expect(materialSelectPaused).toHaveTextContent(
+      en.settings.general.interfaceMaterial.options.opaque,
+    );
+    expect(
+      screen.getByText(en.settings.general.interfaceMaterial.disabledByBlurHint),
+    ).toBeInTheDocument();
   });
 
-  it('SettingsModal mounts floating mobile-only ProgressiveBlur tab backing plate and falls back cleanly on disableBlur', () => {
+  it('SettingsModal mounts mobile-only tab backing plate across progressive, backdrop, opaque and disableBlur', () => {
     Element.prototype.scrollIntoView = vi.fn();
     Object.defineProperty(globalThis, 'CSS', {
       value: { supports: () => true },
@@ -281,8 +396,8 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
       setTimeFormat: vi.fn(),
       disableBlur: false,
       toggleDisableBlur: vi.fn(),
-      enableProgressiveBlur: true,
-      toggleEnableProgressiveBlur: vi.fn(),
+      interfaceMaterial: 'progressive' as const,
+      updateInterfaceMaterial: vi.fn(),
       disableAnimations: false,
       toggleDisableAnimations: vi.fn(),
       disableTabAnimations: false,
@@ -334,17 +449,35 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
 
     rerender(
       <ToastProvider>
-        <SettingsModal {...settingsBaseProps} disableBlur={true} />
+        <SettingsModal {...settingsBaseProps} interfaceMaterial="backdrop" />
       </ToastProvider>,
     );
+    const uniformBackdrop = document.body.querySelector('[data-progressive-blur="backdrop"]');
+    expect(uniformBackdrop).not.toBeNull();
+    expect(uniformBackdrop?.className).toContain('md:hidden');
+    expect(uniformBackdrop?.className).not.toContain('-bottom-8');
 
+    rerender(
+      <ToastProvider>
+        <SettingsModal {...settingsBaseProps} interfaceMaterial="opaque" />
+      </ToastProvider>,
+    );
     expect(document.body.querySelector('[data-progressive-blur="active"]')).toBeNull();
+    expect(document.body.querySelector('[data-progressive-blur="backdrop"]')).toBeNull();
     const fallbackBackdrop = document.body.querySelector('[data-progressive-blur="fallback"]');
     expect(fallbackBackdrop).not.toBeNull();
     expect(fallbackBackdrop?.className).toContain('md:hidden');
+
+    rerender(
+      <ToastProvider>
+        <SettingsModal {...settingsBaseProps} disableBlur={true} interfaceMaterial="backdrop" />
+      </ToastProvider>,
+    );
+    expect(document.body.querySelector('[data-progressive-blur="backdrop"]')).toBeNull();
+    expect(document.body.querySelector('[data-progressive-blur="fallback"]')).not.toBeNull();
   });
 
-  it('SearchBarAndTabs renders feathered ProgressiveBlur when active and opaque fallback when disabled or turned off', () => {
+  it('SearchBarAndTabs switches cleanly between progressive, backdrop, and opaque materials', () => {
     Object.defineProperty(globalThis, 'CSS', {
       value: { supports: () => true },
       configurable: true,
@@ -374,7 +507,7 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
       activeTabRef: { current: null },
       themeColor: 'indigo',
       disableBlur: false,
-      enableProgressiveBlur: true,
+      interfaceMaterial: 'progressive' as const,
       t: en,
     };
 
@@ -389,16 +522,23 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
     const expandedBlur = container.querySelector('[data-progressive-blur="active"]') as HTMLElement | null;
     expect(expandedBlur?.style.getPropertyValue('--pb-mask-start')).toBe('78%');
 
-    rerender(<SearchBarAndTabs {...baseSearchProps} enableProgressiveBlur={false} />);
+    rerender(<SearchBarAndTabs {...baseSearchProps} interfaceMaterial="backdrop" />);
+    const backdropBlur = container.querySelector('[data-progressive-blur="backdrop"]') as HTMLElement | null;
+    expect(backdropBlur).not.toBeNull();
+    expect(backdropBlur?.className).not.toContain('-bottom-7');
+    expect(backdropBlur?.className).toContain('border-b');
+
+    rerender(<SearchBarAndTabs {...baseSearchProps} interfaceMaterial="opaque" />);
     expect(container.querySelector('[data-progressive-blur="active"]')).toBeNull();
+    expect(container.querySelector('[data-progressive-blur="backdrop"]')).toBeNull();
     expect(container.querySelector('[data-progressive-blur="fallback"]')).not.toBeNull();
 
-    rerender(<SearchBarAndTabs {...baseSearchProps} disableBlur={true} />);
-    expect(container.querySelector('[data-progressive-blur="active"]')).toBeNull();
+    rerender(<SearchBarAndTabs {...baseSearchProps} disableBlur={true} interfaceMaterial="backdrop" />);
+    expect(container.querySelector('[data-progressive-blur="backdrop"]')).toBeNull();
     expect(container.querySelector('[data-progressive-blur="fallback"]')).not.toBeNull();
   });
 
-  it('AboutModal mounts top and bottom ProgressiveBlur scroll-edge overlays and respects disableBlur/enableProgressiveBlur', () => {
+  it('AboutModal handles progressive, backdrop, and opaque scroll-edge overlays cleanly', () => {
     Object.defineProperty(globalThis, 'CSS', {
       value: { supports: () => true },
       configurable: true,
@@ -410,7 +550,7 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
         onClose={vi.fn()}
         t={en.aboutModal}
         disableBlur={false}
-        enableProgressiveBlur={true}
+        interfaceMaterial="progressive"
       />,
     );
 
@@ -437,8 +577,23 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
       <AboutModal
         onClose={vi.fn()}
         t={en.aboutModal}
+        disableBlur={false}
+        interfaceMaterial="backdrop"
+      />,
+    );
+    const backdropLayers = Array.from(
+      document.body.querySelectorAll('[data-progressive-blur="backdrop"]'),
+    ) as HTMLElement[];
+    expect(backdropLayers).toHaveLength(2);
+    expect(backdropLayers[0].className).toContain('border-b');
+    expect(backdropLayers[1].className).toContain('border-t');
+
+    rerender(
+      <AboutModal
+        onClose={vi.fn()}
+        t={en.aboutModal}
         disableBlur={true}
-        enableProgressiveBlur={true}
+        interfaceMaterial="progressive"
       />,
     );
     expect(document.body.querySelectorAll('[data-progressive-blur="active"]')).toHaveLength(0);
@@ -447,7 +602,6 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
 
   it('preserves standard backdrop-filter and mask-image properties after LightningCSS production minification', () => {
     const rawCss = fs.readFileSync(path.resolve(process.cwd(), 'index.css'), 'utf8');
-    // Strip Tailwind directives before feeding custom progressive-blur rules through LightningCSS
     const customCss = rawCss.slice(rawCss.indexOf('.progressive-blur-fallback'));
     const minified = lightningTransform({
       filename: 'index.css',
@@ -460,6 +614,11 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
       },
     }).code.toString();
 
+    const backdropStart = minified.indexOf('.progressive-blur-backdrop{');
+    expect(backdropStart).toBeGreaterThanOrEqual(0);
+    const backdropRule = minified.slice(backdropStart, minified.indexOf('}', backdropStart) + 1);
+    expect(backdropRule).toMatch(/(?:^|[;{])backdrop-filter:blur\(/);
+
     for (const selector of ['.progressive-blur-base{', '.progressive-blur-feather{', '.progressive-blur-layer{']) {
       const start = minified.indexOf(selector);
       expect(start).toBeGreaterThanOrEqual(0);
@@ -468,7 +627,7 @@ describe('ProgressiveBlur capability, state matrix, Settings mobile & SearchBarA
       expect(ruleBody).toMatch(/(?:^|[;{])mask-image:linear-gradient\(/);
     }
 
-    const noBlurStart = minified.indexOf('body.no-blur .progressive-blur-base');
+    const noBlurStart = minified.indexOf('body.no-blur .progressive-blur-backdrop');
     expect(noBlurStart).toBeGreaterThanOrEqual(0);
     const noBlurRule = minified.slice(noBlurStart, minified.indexOf('}', noBlurStart) + 1);
     expect(noBlurRule).toMatch(/(?:^|[;{])backdrop-filter:none/);

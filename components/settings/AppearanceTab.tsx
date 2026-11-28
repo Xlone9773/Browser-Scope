@@ -6,7 +6,12 @@ import { Switch } from '../ui/Switch';
 import { Translation, Language } from '../../utils/i18n/types';
 import { FONTS_LIST, isFontCompatibleWithLang } from '../../utils/fonts';
 import { useToast } from '../../hooks/useToast';
-import { resolveProgressiveBlurState, supportsProgressiveBlur } from '../../utils/progressiveBlur';
+import {
+    InterfaceMaterial,
+    resolveInterfaceMaterialState,
+    supportsBackdropFilter,
+    supportsProgressiveBlur,
+} from '../../utils/progressiveBlur';
 
 // Custom Premium Restore Button Component
 interface CustomRestoreButtonProps {
@@ -45,6 +50,8 @@ interface AppearanceTabProps {
     toggleGlobalHideScrollbar: (value: boolean) => void;
     disableBlur: boolean;
     toggleDisableBlur: (value: boolean) => void;
+    interfaceMaterial?: InterfaceMaterial;
+    updateInterfaceMaterial?: (material: InterfaceMaterial) => void;
     enableProgressiveBlur?: boolean;
     toggleEnableProgressiveBlur?: (value: boolean) => void;
     disableAnimations: boolean;
@@ -91,6 +98,8 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({
     toggleGlobalHideScrollbar,
     disableBlur,
     toggleDisableBlur,
+    interfaceMaterial,
+    updateInterfaceMaterial,
     enableProgressiveBlur = true,
     toggleEnableProgressiveBlur,
     disableAnimations,
@@ -132,15 +141,27 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
+    const isBackdropSupported = useMemo(() => supportsBackdropFilter(), []);
     const isProgressiveSupported = useMemo(() => supportsProgressiveBlur(), []);
-    const pbState = resolveProgressiveBlurState({
-        isSupported: isProgressiveSupported,
+    const selectedMaterial: InterfaceMaterial =
+        interfaceMaterial ?? (enableProgressiveBlur ? 'progressive' : 'opaque');
+
+    const materialState = resolveInterfaceMaterialState({
+        isBackdropSupported,
+        isProgressiveSupported,
         disableBlur,
-        enableProgressiveBlur,
+        interfaceMaterial: selectedMaterial,
     });
-    const handleProgressiveBlurToggle = (nextVal: boolean) => {
-        if (!pbState.isToggleDisabled && toggleEnableProgressiveBlur) {
-            toggleEnableProgressiveBlur(nextVal);
+
+    const handleMaterialChange = (nextMaterial: InterfaceMaterial) => {
+        if (materialState.isControlDisabled) return;
+        if (nextMaterial === 'backdrop' && !materialState.isBackdropSupported) return;
+        if (nextMaterial === 'progressive' && !materialState.isProgressiveSupported) return;
+
+        if (updateInterfaceMaterial) {
+            updateInterfaceMaterial(nextMaterial);
+        } else if (toggleEnableProgressiveBlur) {
+            toggleEnableProgressiveBlur(nextMaterial === 'progressive');
         }
     };
 
@@ -470,40 +491,59 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({
                     <Switch checked={disableBlur} onChange={toggleDisableBlur} />
                 </div>
             </div>
-            {/* Progressive Blur Toggle */}
+            {/* Interface Material Selection */}
             <div
-                className={`p-5 rounded-xl border shadow-sm flex items-center justify-between transition-colors ${
-                    pbState.isToggleDisabled
-                        ? 'bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-800 opacity-50 cursor-not-allowed'
-                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 cursor-pointer hover:border-indigo-200 dark:hover:border-indigo-800'
+                className={`p-5 rounded-xl border shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors ${
+                    materialState.isControlDisabled
+                        ? 'bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-800 opacity-60 cursor-not-allowed'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-indigo-200 dark:hover:border-indigo-800'
                 }`}
-                onClick={() => handleProgressiveBlurToggle(!enableProgressiveBlur)}
             >
                 <div className="flex flex-col gap-1 pr-4">
                     <h3 className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                        {t.progressiveBlur?.title || 'Progressive Blur'}
+                        {t.interfaceMaterial?.title || 'Interface Material'}
                     </h3>
                     <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm leading-relaxed">
-                        {t.progressiveBlur?.desc || 'Apply multi-layer gradient backdrop blur behind floating navigation and search toolbars.'}
+                        {t.interfaceMaterial?.desc || 'Select the surface material for floating search bars, navigation tabs, and scroll overlays.'}
                     </p>
-                    {!pbState.isSupported ? (
+                    {!materialState.isBackdropSupported ? (
                         <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
-                            {t.progressiveBlur?.unsupportedHint || 'Current browser does not support progressive backdrop-filter masking.'}
+                            {t.interfaceMaterial?.unsupportedBackdropHint || 'Your browser does not support backdrop-filter compositing; locked to an opaque surface.'}
                         </p>
-                    ) : pbState.isBlockedByDisableBlur ? (
+                    ) : !materialState.isProgressiveSupported ? (
                         <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
-                            {t.progressiveBlur?.disabledByBlurHint || 'Suspended while Disable Blur is enabled; using opaque backing plate.'}
+                            {t.interfaceMaterial?.unsupportedProgressiveHint || 'Your browser does not support mask-image progressive blur compositing; Backdrop Blur remains available.'}
+                        </p>
+                    ) : materialState.isBlockedByDisableBlur ? (
+                        <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
+                            {t.interfaceMaterial?.disabledByBlurHint || 'Automatically suspended while Global Disable Blur is enabled; falls back to an opaque backing plate.'}
                         </p>
                     ) : null}
                 </div>
-                <div onClick={(e) => e.stopPropagation()}>
-                    <Switch
-                        checked={pbState.isSwitchChecked}
-                        onChange={handleProgressiveBlurToggle}
-                        disabled={pbState.isToggleDisabled}
-                        label={t.progressiveBlur?.title || 'Progressive Blur'}
-                    />
-                </div>
+                <Select
+                    value={materialState.effectiveMaterial}
+                    onChange={(val) => handleMaterialChange(val as InterfaceMaterial)}
+                    disabled={materialState.isControlDisabled}
+                    ariaLabel={t.interfaceMaterial?.title || 'Interface Material'}
+                    options={[
+                        {
+                            id: 'opaque',
+                            label: t.interfaceMaterial?.options?.opaque || 'Opaque',
+                        },
+                        {
+                            id: 'backdrop',
+                            label: t.interfaceMaterial?.options?.backdrop || 'Backdrop Blur',
+                            disabled: !materialState.isBackdropSupported,
+                        },
+                        {
+                            id: 'progressive',
+                            label: t.interfaceMaterial?.options?.progressive || 'Progressive Blur',
+                            disabled: !materialState.isProgressiveSupported,
+                        },
+                    ]}
+                    className="w-full sm:w-48"
+                    color={themeColor}
+                />
             </div>
             {/* Hide Scrollbar Toggle */}
             <div

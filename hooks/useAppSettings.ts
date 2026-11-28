@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Language } from "../utils/i18n/index";
 import { applyTheme, getSavedTheme, Theme } from "../appearance/theme";
 import { loadAndApplyFont } from "../utils/fonts";
+import { InterfaceMaterial, isValidInterfaceMaterial } from "../utils/progressiveBlur";
 
 export function useAppSettings() {
   const [lang, setLang] = useState<Language>(() => {
@@ -41,9 +42,13 @@ export function useAppSettings() {
   const [disableBlur, setDisableBlur] = useState<boolean>(
     () => localStorage.getItem("disableBlur") === "true",
   );
-  const [enableProgressiveBlur, setEnableProgressiveBlur] = useState<boolean>(() => {
-    const saved = localStorage.getItem("enableProgressiveBlur");
-    return saved === null ? true : saved === "true";
+  const [interfaceMaterial, setInterfaceMaterial] = useState<InterfaceMaterial>(() => {
+    const savedMaterial = localStorage.getItem("interfaceMaterial");
+    if (isValidInterfaceMaterial(savedMaterial)) {
+      return savedMaterial;
+    }
+    const legacyProgressive = localStorage.getItem("enableProgressiveBlur");
+    return legacyProgressive === "false" ? "opaque" : "progressive";
   });
   const [disableAnimations, setDisableAnimations] = useState<boolean>(
     () => localStorage.getItem("disableAnimations") === "true",
@@ -354,9 +359,10 @@ export function useAppSettings() {
     localStorage.setItem("disableBlur", String(value));
   }, []);
 
-  const toggleEnableProgressiveBlur = useCallback((value: boolean) => {
-    setEnableProgressiveBlur(value);
-    localStorage.setItem("enableProgressiveBlur", String(value));
+  const updateInterfaceMaterial = useCallback((material: InterfaceMaterial) => {
+    setInterfaceMaterial(material);
+    localStorage.setItem("interfaceMaterial", material);
+    localStorage.setItem("enableProgressiveBlur", String(material === "progressive"));
   }, []);
 
   const toggleDisableAnimations = useCallback((value: boolean) => {
@@ -523,8 +529,8 @@ export function useAppSettings() {
     updateTimeFormat,
     disableBlur,
     toggleDisableBlur,
-    enableProgressiveBlur,
-    toggleEnableProgressiveBlur,
+    interfaceMaterial,
+    updateInterfaceMaterial,
     disableAnimations,
     toggleDisableAnimations,
     disableTabAnimations,

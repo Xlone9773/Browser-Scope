@@ -2,7 +2,12 @@ import React, { useMemo } from "react";
 import { Search, Settings2 } from "lucide-react";
 import { Select, SelectColor } from "../ui/Select";
 import { ProgressiveBlur } from "../ui/ProgressiveBlur";
-import { resolveProgressiveBlurState, supportsProgressiveBlur } from "../../utils/progressiveBlur";
+import {
+  InterfaceMaterial,
+  resolveInterfaceMaterialState,
+  supportsBackdropFilter,
+  supportsProgressiveBlur,
+} from "../../utils/progressiveBlur";
 import { Translation } from "../../utils/i18n/types";
 
 interface TabItem {
@@ -29,6 +34,7 @@ interface SearchBarAndTabsProps {
   activeTabRef: React.RefObject<HTMLButtonElement | null>;
   themeColor: string;
   disableBlur?: boolean;
+  interfaceMaterial?: InterfaceMaterial;
   enableProgressiveBlur?: boolean;
   t: Translation;
 }
@@ -51,16 +57,24 @@ export const SearchBarAndTabs: React.FC<SearchBarAndTabsProps> = React.memo(({
   activeTabRef,
   themeColor,
   disableBlur = false,
+  interfaceMaterial,
   enableProgressiveBlur = true,
   t,
 }) => {
+  const isBackdropSupported = useMemo(() => supportsBackdropFilter(), []);
   const isProgressiveBlurSupported = useMemo(() => supportsProgressiveBlur(), []);
-  const progressiveBlurState = resolveProgressiveBlurState({
-    isSupported: isProgressiveBlurSupported,
+  const requestedMaterial: InterfaceMaterial =
+    interfaceMaterial ?? (enableProgressiveBlur ? "progressive" : "opaque");
+  const materialState = resolveInterfaceMaterialState({
+    isBackdropSupported,
+    isProgressiveSupported: isProgressiveBlurSupported,
     disableBlur,
-    enableProgressiveBlur,
+    interfaceMaterial: requestedMaterial,
   });
-  const isProgressiveActive = progressiveBlurState.isEffectActive;
+  const isProgressiveActive = materialState.effectiveMaterial === "progressive";
+  const isBlurActive =
+    materialState.effectiveMaterial === "progressive" ||
+    materialState.effectiveMaterial === "backdrop";
 
   if (!showTabs && !showSearch) return null;
   if (availableTabs.length <= 1 && !showSearch) return null;
@@ -74,14 +88,14 @@ export const SearchBarAndTabs: React.FC<SearchBarAndTabsProps> = React.memo(({
         : "68%"
       : "56%";
 
-  const controlSurfaceBg = isProgressiveActive
+  const controlSurfaceBg = isBlurActive
     ? "bg-white/90 dark:bg-slate-800/90"
     : "bg-white dark:bg-slate-800";
 
   return (
     <div className="sticky top-0 z-20 pt-4 -mt-4 pb-2 mb-6">
       <ProgressiveBlur
-        enabled={enableProgressiveBlur}
+        material={requestedMaterial}
         disabled={disableBlur}
         baseBlur={0}
         maxBlur={14}
@@ -93,6 +107,7 @@ export const SearchBarAndTabs: React.FC<SearchBarAndTabsProps> = React.memo(({
             ? "absolute inset-x-0 sm:-inset-x-2 top-0 -bottom-7"
             : "absolute inset-0"
         }
+        backdropClassName="border-b border-slate-200/75 dark:border-slate-800/75"
         fallbackClassName="border-b border-slate-200 dark:border-slate-800"
       />
 
@@ -182,7 +197,7 @@ export const SearchBarAndTabs: React.FC<SearchBarAndTabsProps> = React.memo(({
                 }}
                 className={`flex items-center space-x-2 px-4 py-2 rounded-t-lg transition-colors whitespace-nowrap text-sm font-medium ${
                   activeTab === tab.id
-                    ? isProgressiveActive
+                    ? isBlurActive
                       ? "bg-indigo-50/80 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-500"
                       : "bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-500"
                     : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/50"

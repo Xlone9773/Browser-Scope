@@ -109,10 +109,16 @@ export const settings = {
             title: "禁用模糊",
             desc: "禁用模糊特效与透明度以提升界面流畅度（减少 GPU 消耗）。"
         },
-        progressiveBlur: {
-            title: "渐进模糊",
-            desc: "为首页搜索栏、导航栏及设置悬浮 Tab 背板启用多层渐进背景模糊。",
-            unsupportedHint: "当前浏览器不支持 backdrop-filter 与 mask-image 渐进模糊合成，已锁定为实体背板。",
+        interfaceMaterial: {
+            title: "界面材质",
+            desc: "切换首页搜索栏、导航栏及弹窗悬浮背板的界面材质效果。",
+            options: {
+                opaque: "不透明",
+                backdrop: "背板模糊",
+                progressive: "渐进模糊"
+            },
+            unsupportedBackdropHint: "当前浏览器不支持 backdrop-filter 背景模糊合成，已锁定为不透明实体背板。",
+            unsupportedProgressiveHint: "当前浏览器不支持 mask-image 渐进模糊合成，仅可使用不透明或背板模糊材质。",
             disabledByBlurHint: "已随全局「禁用模糊」同步关闭，当前退回为不透明实体背板。"
         },
         animations: {

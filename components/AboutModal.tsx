@@ -16,11 +16,13 @@ import {
 import { Translation } from '../utils/i18n/types';
 import { Modal } from './ui/Modal';
 import { ProgressiveBlur } from './ui/ProgressiveBlur';
+import type { InterfaceMaterial } from '../utils/progressiveBlur';
 
 interface AboutModalProps {
   onClose: () => void;
   t: Translation['aboutModal'];
   disableBlur?: boolean;
+  interfaceMaterial?: InterfaceMaterial;
   enableProgressiveBlur?: boolean;
 }
 
@@ -28,8 +30,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({
   onClose,
   t,
   disableBlur = false,
+  interfaceMaterial,
   enableProgressiveBlur = true,
 }) => {
+  const requestedMaterial: InterfaceMaterial =
+    interfaceMaterial ?? (enableProgressiveBlur ? 'progressive' : 'opaque');
   const currentVersion = t.updates && t.updates[0] ? t.updates[0].version : '1.6.0';
   const [showLicense, setShowLicense] = useState(false);
   const [isScrolledPastHero, setIsScrolledPastHero] = useState(false);
@@ -318,7 +323,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
 
                 {/* Top & Bottom Scroll-Edge Progressive Blur Overlays */}
                 <ProgressiveBlur
-                  enabled={enableProgressiveBlur}
+                  material={requestedMaterial}
                   disabled={disableBlur}
                   direction="to bottom"
                   baseBlur={0}
@@ -327,10 +332,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                   maskEnd="98%"
                   overlayAlpha={isScrolledPastHero ? 0.78 : 0}
                   className="absolute top-0 inset-x-0 h-12 z-20"
+                  backdropClassName={isScrolledPastHero ? 'border-b border-slate-200/60 dark:border-slate-800/60' : 'hidden'}
                   fallbackClassName="hidden"
                 />
                 <ProgressiveBlur
-                  enabled={enableProgressiveBlur}
+                  material={requestedMaterial}
                   disabled={disableBlur}
                   direction="to top"
                   baseBlur={0}
@@ -339,6 +345,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                   maskEnd="98%"
                   overlayAlpha={0.8}
                   className="absolute bottom-0 inset-x-0 h-14 z-20"
+                  backdropClassName="border-t border-slate-200/50 dark:border-slate-800/50"
                   fallbackClassName="hidden"
                 />
             </div>

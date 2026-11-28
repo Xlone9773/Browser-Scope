@@ -59,6 +59,12 @@ body.font-rendering-fix {
   border-color: var(--pb-fallback-border);
 }
 
+.progressive-blur-backdrop {
+  -webkit-backdrop-filter: blur(var(--pb-max-blur, 14px));
+  backdrop-filter: blur(var(--pb-max-blur, 14px));
+  background-color: rgb(var(--pb-tint-rgb) / var(--pb-overlay-alpha, 0.78));
+}
+
 .progressive-blur-base {
   -webkit-backdrop-filter: blur(var(--pb-base-blur, 0px));
   backdrop-filter: blur(var(--pb-base-blur, 0px));
@@ -127,6 +133,7 @@ body.font-rendering-fix {
   );
 }
 
+body.no-blur .progressive-blur-backdrop,
 body.no-blur .progressive-blur-base,
 body.no-blur .progressive-blur-feather,
 body.no-blur .progressive-blur-layer,

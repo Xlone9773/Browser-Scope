@@ -109,10 +109,16 @@ export const settings = {
             title: "Disable Blur",
             desc: "Disable blur effects and transparency to improve UI fluidity."
         },
-        progressiveBlur: {
-            title: "Progressive Blur",
-            desc: "Apply multi-layer gradient backdrop blur behind floating search bars and navigation tabs.",
-            unsupportedHint: "Your browser does not support backdrop-filter + mask-image progressive blur compositing.",
+        interfaceMaterial: {
+            title: "Interface Material",
+            desc: "Select the surface material for floating search bars, navigation tabs, and scroll overlays.",
+            options: {
+                opaque: "Opaque",
+                backdrop: "Backdrop Blur",
+                progressive: "Progressive Blur"
+            },
+            unsupportedBackdropHint: "Your browser does not support backdrop-filter compositing; locked to an opaque surface.",
+            unsupportedProgressiveHint: "Your browser does not support mask-image progressive blur compositing; Backdrop Blur remains available.",
             disabledByBlurHint: "Automatically suspended while Global Disable Blur is enabled; falls back to an opaque backing plate."
         },
         animations: {
