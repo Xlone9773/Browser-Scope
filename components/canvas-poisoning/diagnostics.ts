@@ -970,7 +970,11 @@ export const runMediaDiagnostic = async (
             metrics: { vaultReason: baselineRes.reason || 'sig_invalid' }
           });
         } else if (baselineRes.status === 'FIRST_RUN') {
-          const msg = t.baseline_secure_saved || '🔒 Media Device baseline anchored and saved to dual-store vault.';
+          const isSessionOnly = baselineRes.scope === 'session';
+          const msg = isSessionOnly
+            ? t.baseline_session_only_saved ||
+              '🔒 Key persistence (IndexedDB) is unavailable; baseline is scoped to current session memory only and will recalibrate on reload.'
+            : t.baseline_secure_saved || '🔒 Media Device baseline anchored and saved to dual-store vault.';
           log(msg);
           probes.push({
             id: 'media_baseline_vault',
@@ -980,7 +984,7 @@ export const runMediaDiagnostic = async (
             confidence: 'medium',
             critical: false,
             detail: msg,
-            metrics: { vaultState: 'FIRST_RUN' }
+            metrics: { vaultState: 'FIRST_RUN', vaultScope: baselineRes.scope || 'persistent' }
           });
         } else if (baselineRes.status === 'MISMATCH') {
           let isActualMismatch = true;
@@ -1434,7 +1438,11 @@ export const runRenderAudioDiagnostic = async (
               metrics: { vaultReason: baselineRes.reason || 'sig_invalid' }
             });
           } else if (baselineRes.status === 'FIRST_RUN') {
-            const msg = t.canvas_persistent_saved || '💾 Saved Canvas fingerprint baseline to secure vault.';
+            const isSessionOnly = baselineRes.scope === 'session';
+            const msg = isSessionOnly
+              ? t.baseline_session_only_saved ||
+                '🔒 Key persistence (IndexedDB) is unavailable; baseline is scoped to current session memory only and will recalibrate on reload.'
+              : t.canvas_persistent_saved || '💾 Saved Canvas fingerprint baseline to secure vault.';
             log(msg);
             probes.push({
               id: 'canvas_baseline_vault',
@@ -1444,7 +1452,7 @@ export const runRenderAudioDiagnostic = async (
               confidence: 'medium',
               critical: false,
               detail: msg,
-              metrics: { vaultState: 'FIRST_RUN' }
+              metrics: { vaultState: 'FIRST_RUN', vaultScope: baselineRes.scope || 'persistent' }
             });
           } else if (baselineRes.status === 'MISMATCH') {
             const msg = t.canvas_persistent_mismatch || '❌ Canvas Persistent Seed Poisoning detected.';
@@ -1572,7 +1580,12 @@ export const runRenderAudioDiagnostic = async (
                   : t.baseline_tamper_detected || '❌ Fingerprint Baseline Tampering Detected!';
             log(webglVaultMsg);
           } else if (baselineRes.status === 'FIRST_RUN') {
-            log(t.webgl_persistent_saved || '💾 Saved WebGL fingerprint baseline to secure vault.');
+            const msg =
+              baselineRes.scope === 'session'
+                ? t.baseline_session_only_saved ||
+                  '🔒 Key persistence (IndexedDB) is unavailable; baseline is scoped to current session memory only and will recalibrate on reload.'
+                : t.webgl_persistent_saved || '💾 Saved WebGL fingerprint baseline to secure vault.';
+            log(msg);
           } else if (baselineRes.status === 'MISMATCH') {
             webglVaultPoisoned = true;
             webglVaultMsg = t.webgl_persistent_mismatch || '❌ WebGL Persistent Seed Poisoning detected.';
@@ -1716,7 +1729,12 @@ export const runRenderAudioDiagnostic = async (
                   : t.baseline_tamper_detected || '❌ Fingerprint Baseline Tampering Detected!';
             log(audioVaultMsg);
           } else if (baselineRes.status === 'FIRST_RUN') {
-            log(t.audio_persistent_saved || '💾 Saved Audio fingerprint baseline to secure vault.');
+            const msg =
+              baselineRes.scope === 'session'
+                ? t.baseline_session_only_saved ||
+                  '🔒 Key persistence (IndexedDB) is unavailable; baseline is scoped to current session memory only and will recalibrate on reload.'
+                : t.audio_persistent_saved || '💾 Saved Audio fingerprint baseline to secure vault.';
+            log(msg);
           } else if (baselineRes.status === 'MISMATCH') {
             audioVaultPoisoned = true;
             audioVaultMsg = t.audio_persistent_mismatch || '❌ Audio Persistent Seed Poisoning detected.';

@@ -66,7 +66,7 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
       case 'webcrypto-idb':
         return t.vault_mode_webcrypto_idb || 'WebCrypto HMAC (Non-Extractable · IndexedDB)';
       case 'webcrypto-session':
-        return t.vault_mode_webcrypto_session || 'WebCrypto HMAC (Non-Extractable · Session)';
+        return t.vault_mode_webcrypto_session || 'WebCrypto HMAC (Session Memory Only · Non-Persistent)';
       default:
         return t.vault_mode_checksum_fallback || 'SHA-256 Digest Fallback (Local Consistency)';
     }
@@ -80,6 +80,8 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
         return t.vault_sync_ls_only || 'LocalStorage Only';
       case 'idb_only':
         return t.vault_sync_idb_only || 'IndexedDB Only';
+      case 'session_only':
+        return t.vault_sync_session_only || 'Session Memory Only';
       case 'desync':
         return t.vault_sync_desync || 'Desynchronized';
       default:

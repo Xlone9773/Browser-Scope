@@ -1,6 +1,6 @@
 // components/canvas-poisoning/secureBaseline.ts
 
-import { BaselineInspectItem } from './types';
+import { BaselineInspectItem, BaselineScope } from './types';
 import { hashString } from './utils';
 
 export type IntegrityAlgorithm = 'hmac-sha256' | 'digest-fallback';
@@ -9,6 +9,7 @@ export type VaultProtectionMode = 'webcrypto-idb' | 'webcrypto-session' | 'check
 export interface SignedBaselineRecord {
   v: number;
   alg?: IntegrityAlgorithm;
+  scope?: BaselineScope;
   key: string;
   hash: string;
   timestamp: number;
@@ -18,6 +19,7 @@ export interface SignedBaselineRecord {
 
 export interface BaselineVerificationResult {
   status: 'MATCH' | 'MISMATCH' | 'FIRST_RUN' | 'TAMPERED';
+  scope?: BaselineScope;
   reason?: 'sig_invalid' | 'desync_storage' | 'anchor_mismatch' | 'legacy_tampered';
   storedBaseline?: string;
   currentHash: string;
@@ -537,9 +539,19 @@ const setLocalStorageRecord = (record: SignedBaselineRecord): void => {
   }
 };
 
+const removeLocalStorageRecord = (key: string): void => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(getStorageKey(key));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 const recordsMatchExactly = (a: SignedBaselineRecord, b: SignedBaselineRecord): boolean =>
   a.v === b.v &&
   (a.alg || 'digest-fallback') === (b.alg || 'digest-fallback') &&
+  (a.scope || 'persistent') === (b.scope || 'persistent') &&
   a.key === b.key &&
   a.hash === b.hash &&
   a.timestamp === b.timestamp &&
@@ -552,11 +564,13 @@ export const verifyOrStoreBaseline = async (
   key: string,
   currentHash: string
 ): Promise<BaselineVerificationResult> => {
+  const ctx = await getSigningContext();
+  const activeScope: BaselineScope = ctx.mode === 'webcrypto-session' ? 'session' : 'persistent';
   const envAnchor = await getEnvironmentAnchor();
   const cached = sessionCache.get(key);
 
-  const lsResult = getLocalStorageRecord(key);
-  const idbRecord = await getIdbRecord(key);
+  let lsResult = getLocalStorageRecord(key);
+  let idbRecord = await getIdbRecord(key);
 
   if (lsResult.isTamperedRaw) {
     return {
@@ -566,8 +580,21 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
+  // Ephemeral session HMAC keys cannot verify records across reloads. If a leftover session-scoped
+  // record exists in storage on a fresh load while running in webcrypto-session mode, clean it up
+  // cleanly so the app re-calibrates (FIRST_RUN) rather than raising a false TAMPERED alarm.
+  if (activeScope === 'session' && !cached) {
+    if (lsResult.record?.scope === 'session') {
+      removeLocalStorageRecord(key);
+      lsResult = { record: null, raw: null, isTamperedRaw: false };
+    }
+    if (idbRecord?.scope === 'session') {
+      await deleteIdbRecord(key);
+      idbRecord = null;
+    }
+  }
+
   if (!lsResult.record && !idbRecord && !cached) {
-    const ctx = await getSigningContext();
     const timestamp = Date.now();
     const signature = await generateSignature(key, currentHash, timestamp, envAnchor, {
       v: SEC_VERSION,
@@ -576,6 +603,7 @@ export const verifyOrStoreBaseline = async (
     const newRecord: SignedBaselineRecord = {
       v: SEC_VERSION,
       alg: ctx.alg,
+      scope: activeScope,
       key,
       hash: currentHash,
       timestamp,
@@ -584,11 +612,14 @@ export const verifyOrStoreBaseline = async (
     };
 
     sessionCache.set(key, newRecord);
-    setLocalStorageRecord(newRecord);
-    await setIdbRecord(newRecord);
+    if (activeScope === 'persistent') {
+      setLocalStorageRecord(newRecord);
+      await setIdbRecord(newRecord);
+    }
 
     return {
       status: 'FIRST_RUN',
+      scope: activeScope,
       storedBaseline: currentHash,
       currentHash
     };
@@ -603,11 +634,20 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // 1. Verify schema version & HMAC/digest integrity on the primary record BEFORE any repair write
+  // 1. Verify schema version, scope, & HMAC/digest integrity BEFORE any repair write
   if (typeof baselineRecord.v === 'number' && baselineRecord.v < SEC_VERSION) {
     return {
       status: 'TAMPERED',
       reason: 'legacy_tampered',
+      storedBaseline: baselineRecord.hash,
+      currentHash
+    };
+  }
+
+  if (activeScope === 'persistent' && baselineRecord.scope === 'session') {
+    return {
+      status: 'TAMPERED',
+      reason: 'sig_invalid',
       storedBaseline: baselineRecord.hash,
       currentHash
     };
@@ -655,29 +695,36 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // 4. All checks passed; safely repair missing mirror copies
+  // 5. All checks passed; keep persistent baselines synced across stores, never persist session-only records
+  const effectiveScope: BaselineScope = baselineRecord.scope ?? activeScope;
   sessionCache.set(key, baselineRecord);
-  if (!lsResult.record) setLocalStorageRecord(baselineRecord);
-  if (!idbRecord) await setIdbRecord(baselineRecord);
+  if (effectiveScope === 'persistent' && activeScope === 'persistent') {
+    if (!lsResult.record) setLocalStorageRecord(baselineRecord);
+    if (!idbRecord) await setIdbRecord(baselineRecord);
+  }
 
   if (baselineRecord.hash === currentHash) {
     return {
       status: 'MATCH',
+      scope: effectiveScope,
       storedBaseline: baselineRecord.hash,
       currentHash
     };
   }
   return {
     status: 'MISMATCH',
+    scope: effectiveScope,
     storedBaseline: baselineRecord.hash,
     currentHash
   };
 };
 
 /**
- * Inspects all stored baselines across localStorage & IndexedDB for Vault UI.
+ * Inspects all stored baselines across localStorage, IndexedDB, & session memory for Vault UI.
  */
 export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
+  const ctx = await getSigningContext();
+  const activeScope: BaselineScope = ctx.mode === 'webcrypto-session' ? 'session' : 'persistent';
   const envAnchor = await getEnvironmentAnchor();
   const idbRecords = await getAllIdbRecords();
   const idbMap = new Map<string, SignedBaselineRecord>();
@@ -685,7 +732,7 @@ export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
     if (rec && rec.key) idbMap.set(rec.key, rec);
   });
 
-  const allKeys = new Set<string>(idbMap.keys());
+  const allKeys = new Set<string>([...idbMap.keys(), ...sessionCache.keys()]);
   if (typeof localStorage !== 'undefined') {
     for (let i = 0; i < localStorage.length; i++) {
       const fullKey = localStorage.key(i);
@@ -699,27 +746,35 @@ export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
   for (const key of allKeys) {
     const lsRes = getLocalStorageRecord(key);
     const idbRec = idbMap.get(key) || null;
+    const cachedRec = sessionCache.get(key) || null;
 
     if (lsRes.isTamperedRaw) {
       items.push({
         key,
-        timestamp: idbRec?.timestamp || 0,
-        hashPrefix: (idbRec?.hash || 'tampered').slice(0, 14),
+        timestamp: idbRec?.timestamp || cachedRec?.timestamp || 0,
+        hashPrefix: (idbRec?.hash || cachedRec?.hash || 'tampered').slice(0, 14),
         sigValid: false,
         anchorMatches: false,
         storageSync: 'corrupted',
+        scope: activeScope,
         status: 'tampered'
       });
       continue;
     }
 
-    const record = lsRes.record || idbRec;
+    const record = lsRes.record || idbRec || cachedRec;
     if (!record) continue;
 
-    const primaryValid = await verifyRecordIntegrity(record);
+    const recordScope: BaselineScope = record.scope ?? (lsRes.record || idbRec ? 'persistent' : 'session');
+    const scopeInvalid = activeScope === 'persistent' && recordScope === 'session';
+    const primaryValid = !scopeInvalid && (await verifyRecordIntegrity(record));
     const idbValid = idbRec ? await verifyRecordIntegrity(idbRec) : true;
-    const sigValid = primaryValid && idbValid;
-    const anchorMatches = record.anchor === envAnchor && (!idbRec || idbRec.anchor === envAnchor);
+    const cachedValid = cachedRec ? await verifyRecordIntegrity(cachedRec) : true;
+    const sigValid = primaryValid && idbValid && cachedValid;
+    const anchorMatches =
+      record.anchor === envAnchor &&
+      (!idbRec || idbRec.anchor === envAnchor) &&
+      (!cachedRec || cachedRec.anchor === envAnchor);
 
     let storageSync: BaselineInspectItem['storageSync'] = 'synced';
     if (lsRes.record && idbRec) {
@@ -728,6 +783,17 @@ export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
       storageSync = 'ls_only';
     } else if (!lsRes.record && idbRec) {
       storageSync = 'idb_only';
+    } else if (cachedRec) {
+      storageSync = 'session_only';
+    }
+
+    if (
+      storageSync !== 'desync' &&
+      cachedRec &&
+      ((lsRes.record && !recordsMatchExactly(lsRes.record, cachedRec)) ||
+        (idbRec && !recordsMatchExactly(idbRec, cachedRec)))
+    ) {
+      storageSync = 'desync';
     }
 
     let status: BaselineInspectItem['status'] = 'valid';
@@ -744,6 +810,7 @@ export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
       sigValid,
       anchorMatches,
       storageSync,
+      scope: recordScope,
       status
     });
   }

@@ -61,13 +61,16 @@ export interface TimerQuantizationAnalysis {
   restricted: boolean;
 }
 
+export type BaselineScope = 'persistent' | 'session';
+
 export interface BaselineInspectItem {
   key: string;
   timestamp: number;
   hashPrefix: string;
   sigValid: boolean;
   anchorMatches: boolean;
-  storageSync: 'synced' | 'ls_only' | 'idb_only' | 'desync' | 'corrupted';
+  storageSync: 'synced' | 'ls_only' | 'idb_only' | 'session_only' | 'desync' | 'corrupted';
+  scope?: BaselineScope;
   status: 'valid' | 'tampered' | 'anchor_mismatch';
 }
 
@@ -307,6 +310,7 @@ export interface PoisoningTranslations {
   baseline_cross_storage_mismatch?: string;
   baseline_anchor_mismatch?: string;
   baseline_secure_saved?: string;
+  baseline_session_only_saved?: string;
   baseline_secure_verified?: string;
   vault_button?: string;
   vault_title?: string;
@@ -317,6 +321,7 @@ export interface PoisoningTranslations {
   vault_sync_synced?: string;
   vault_sync_ls_only?: string;
   vault_sync_idb_only?: string;
+  vault_sync_session_only?: string;
   vault_sync_desync?: string;
   vault_sync_corrupted?: string;
   vault_status_valid?: string;
