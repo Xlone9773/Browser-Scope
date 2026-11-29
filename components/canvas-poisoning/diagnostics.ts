@@ -970,7 +970,7 @@ export const runMediaDiagnostic = async (
             metrics: { vaultReason: baselineRes.reason || 'sig_invalid' }
           });
         } else if (baselineRes.status === 'FIRST_RUN') {
-          const msg = t.baseline_secure_saved || '🔒 Media Device fingerprint baseline digitally signed and saved.';
+          const msg = t.baseline_secure_saved || '🔒 Media Device baseline anchored and saved to dual-store vault.';
           log(msg);
           probes.push({
             id: 'media_baseline_vault',
@@ -1024,7 +1024,7 @@ export const runMediaDiagnostic = async (
           }
         } else {
           log(t.media_persistent_match || '✅ Current Media Device fingerprint matches originally stored baseline perfectly.');
-          log(t.baseline_secure_verified || '🛡️ Fingerprint baseline signature and dual-storage vault verified.');
+          log(t.baseline_secure_verified || '🛡️ Baseline integrity tag and dual-storage consistency check passed.');
           probes.push({
             id: 'media_baseline_vault',
             module: 'media',
@@ -1032,7 +1032,7 @@ export const runMediaDiagnostic = async (
             status: 'clean',
             confidence: 'high',
             critical: true,
-            detail: t.media_persistent_match || 'Baseline signature and device IDs verified across sessions.',
+            detail: t.media_persistent_match || 'Baseline integrity and device IDs verified across sessions.',
             metrics: { vaultState: 'MATCH' }
           });
         }
@@ -1461,7 +1461,7 @@ export const runRenderAudioDiagnostic = async (
             });
           } else {
             log(t.canvas_persistent_match || '✅ Canvas fingerprint matches the stored baseline across sessions.');
-            log(t.baseline_secure_verified || '🛡️ Fingerprint baseline signature and dual-storage vault verified.');
+            log(t.baseline_secure_verified || '🛡️ Baseline integrity tag and dual-storage consistency check passed.');
             probes.push({
               id: 'canvas_baseline_vault',
               module: 'render_audio',
@@ -1469,7 +1469,7 @@ export const runRenderAudioDiagnostic = async (
               status: 'clean',
               confidence: 'high',
               critical: true,
-              detail: t.canvas_persistent_match || 'Canvas matches signed cross-session baseline.',
+              detail: t.canvas_persistent_match || 'Canvas matches stored cross-session baseline.',
               metrics: { vaultState: 'MATCH' }
             });
           }

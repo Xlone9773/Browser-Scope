@@ -3,8 +3,12 @@
 import { BaselineInspectItem } from './types';
 import { hashString } from './utils';
 
+export type IntegrityAlgorithm = 'hmac-sha256' | 'digest-fallback';
+export type VaultProtectionMode = 'webcrypto-idb' | 'webcrypto-session' | 'checksum-fallback';
+
 export interface SignedBaselineRecord {
   v: number;
+  alg?: IntegrityAlgorithm;
   key: string;
   hash: string;
   timestamp: number;
@@ -19,25 +23,66 @@ export interface BaselineVerificationResult {
   currentHash: string;
 }
 
-const SEC_VERSION = 2;
-const APP_SECRET_SALT = 'BrowserScope_Poisoning_SecSalt_2026_9x8f_anti_tamper';
+const SEC_VERSION = 3;
 const IDB_NAME = 'browserscope_sec_vault';
+const IDB_VERSION = 2;
 const IDB_STORE = 'secure_baselines';
+const IDB_KEY_STORE = 'vault_keys';
+const IDB_KEY_ID = 'primary_hmac';
 const LS_PREFIX = 'browserscope_sec_baseline_';
 
-// In-Memory Session Cache (freezes baseline during the active browser session to prevent runtime DOM injection)
+// In-Memory Session Cache (freezes baseline during the active browser session)
 const sessionCache = new Map<string, SignedBaselineRecord>();
 
+interface SigningContext {
+  mode: VaultProtectionMode;
+  alg: IntegrityAlgorithm;
+  hmacKey: CryptoKey | null;
+}
+
+interface StoredVaultKeyRecord {
+  id: string;
+  key: CryptoKey;
+  createdAt: number;
+}
+
+let signingContextPromise: Promise<SigningContext> | null = null;
+
+const bytesToHex = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+const hexToUint8Array = (hex: string): Uint8Array<ArrayBuffer> | null => {
+  if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) {
+    return null;
+  }
+  const buffer = new ArrayBuffer(hex.length / 2);
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+};
+
+const canonicalIntegrityPayload = (
+  v: number,
+  alg: IntegrityAlgorithm,
+  key: string,
+  hash: string,
+  timestamp: number,
+  anchor: string
+): string => JSON.stringify([v, alg, key, hash, timestamp, anchor]);
+
 /**
- * SHA-256 Digest using Web Crypto API with robust deterministic fallback
+ * SHA-256 Digest using Web Crypto API with deterministic fallback
  */
 export const computeDigest = async (content: string): Promise<string> => {
   if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
     try {
       const msgBuffer = new TextEncoder().encode(content);
       const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+      return bytesToHex(hashBuffer);
     } catch {
       // Fallback
     }
@@ -56,8 +101,175 @@ export const computeDigest = async (content: string): Promise<string> => {
   return combined.toString(16) + hashString(content);
 };
 
+// ================= IndexedDB Dual Vault Helpers =================
+
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+const getIDB = (): Promise<IDBDatabase | null> => {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (!idbPromise) {
+    idbPromise = new Promise<IDBDatabase | null>((resolve) => {
+      try {
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = (e.target as IDBOpenDBRequest).result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+          }
+          if (!db.objectStoreNames.contains(IDB_KEY_STORE)) {
+            db.createObjectStore(IDB_KEY_STORE, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => {
+          idbPromise = null;
+          resolve(null);
+        };
+        req.onblocked = () => {
+          idbPromise = null;
+          resolve(null);
+        };
+      } catch {
+        idbPromise = null;
+        resolve(null);
+      }
+    });
+  }
+  return idbPromise;
+};
+
+const isNonExtractableHmacKey = (candidate: unknown): candidate is CryptoKey => {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const keyObj = candidate as {
+    type?: string;
+    extractable?: boolean;
+    algorithm?: { name?: string; hash?: { name?: string } };
+    usages?: readonly string[];
+  };
+  return (
+    keyObj.type === 'secret' &&
+    keyObj.extractable === false &&
+    keyObj.algorithm?.name === 'HMAC' &&
+    (!keyObj.algorithm.hash || keyObj.algorithm.hash.name === 'SHA-256') &&
+    (!Array.isArray(keyObj.usages) ||
+      (keyObj.usages.includes('sign') && keyObj.usages.includes('verify')))
+  );
+};
+
+const loadPersistedHmacKey = async (db: IDBDatabase): Promise<CryptoKey | null> => {
+  return new Promise<CryptoKey | null>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_KEY_STORE, 'readonly');
+      const store = tx.objectStore(IDB_KEY_STORE);
+      const req = store.get(IDB_KEY_ID);
+      req.onsuccess = () => {
+        const result = req.result as StoredVaultKeyRecord | undefined;
+        resolve(result && isNonExtractableHmacKey(result.key) ? result.key : null);
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+};
+
+const savePersistedHmacKey = async (db: IDBDatabase, key: CryptoKey): Promise<boolean> => {
+  return new Promise<boolean>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_KEY_STORE, 'readwrite');
+      const store = tx.objectStore(IDB_KEY_STORE);
+      const record: StoredVaultKeyRecord = {
+        id: IDB_KEY_ID,
+        key,
+        createdAt: Date.now()
+      };
+      store.put(record);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+};
+
+const initSigningContext = async (): Promise<SigningContext> => {
+  if (
+    typeof crypto === 'undefined' ||
+    !crypto.subtle ||
+    typeof crypto.subtle.generateKey !== 'function' ||
+    typeof crypto.subtle.sign !== 'function' ||
+    typeof crypto.subtle.verify !== 'function' ||
+    typeof TextEncoder === 'undefined'
+  ) {
+    return {
+      mode: 'checksum-fallback',
+      alg: 'digest-fallback',
+      hmacKey: null
+    };
+  }
+
+  try {
+    const db = await getIDB();
+    if (db && db.objectStoreNames.contains(IDB_KEY_STORE)) {
+      const existingKey = await loadPersistedHmacKey(db);
+      if (existingKey) {
+        return {
+          mode: 'webcrypto-idb',
+          alg: 'hmac-sha256',
+          hmacKey: existingKey
+        };
+      }
+
+      const freshKey = await crypto.subtle.generateKey(
+        { name: 'HMAC', hash: 'SHA-256' },
+        false, // Non-extractable: JS/DevTools cannot call exportKey()
+        ['sign', 'verify']
+      );
+
+      const persisted = await savePersistedHmacKey(db, freshKey);
+      return {
+        mode: persisted ? 'webcrypto-idb' : 'webcrypto-session',
+        alg: 'hmac-sha256',
+        hmacKey: freshKey
+      };
+    }
+
+    const sessionKey = await crypto.subtle.generateKey(
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign', 'verify']
+    );
+    return {
+      mode: 'webcrypto-session',
+      alg: 'hmac-sha256',
+      hmacKey: sessionKey
+    };
+  } catch {
+    return {
+      mode: 'checksum-fallback',
+      alg: 'digest-fallback',
+      hmacKey: null
+    };
+  }
+};
+
+const getSigningContext = (): Promise<SigningContext> => {
+  if (!signingContextPromise) {
+    signingContextPromise = initSigningContext();
+  }
+  return signingContextPromise;
+};
+
 /**
- * Generates an immutable hardware & environment anchor
+ * Returns the active browser-local integrity protection mode for Vault UI display.
+ */
+export const getVaultProtectionMode = async (): Promise<VaultProtectionMode> => {
+  const ctx = await getSigningContext();
+  return ctx.mode;
+};
+
+/**
+ * Generates an environment anchor digest from stable hardware/display/locale attributes.
  */
 export const getEnvironmentAnchor = async (): Promise<string> => {
   const parts: string[] = [];
@@ -89,55 +301,90 @@ export const getEnvironmentAnchor = async (): Promise<string> => {
     // Ignore context failure
   }
 
-  parts.push(APP_SECRET_SALT);
-  return computeDigest(parts.join('||'));
+  return computeDigest(JSON.stringify(parts));
 };
 
 /**
- * Generates signature for a baseline record
+ * Generates an integrity tag for a baseline record using a non-extractable
+ * WebCrypto HMAC-SHA256 key (or unkeyed SHA-256 digest fallback when SubtleCrypto is unavailable).
  */
 export const generateSignature = async (
   key: string,
   hash: string,
   timestamp: number,
-  anchor: string
+  anchor: string,
+  options?: { v?: number; alg?: IntegrityAlgorithm }
 ): Promise<string> => {
-  const payload = [APP_SECRET_SALT, String(SEC_VERSION), key, hash, String(timestamp), anchor].join(':::');
+  const ctx = await getSigningContext();
+  const version = options?.v ?? SEC_VERSION;
+  const alg = options?.alg ?? ctx.alg;
+  const payload = canonicalIntegrityPayload(version, alg, key, hash, timestamp, anchor);
+
+  if (alg === 'hmac-sha256' && ctx.hmacKey && typeof TextEncoder !== 'undefined') {
+    const encoded = new TextEncoder().encode(payload);
+    const macBuffer = await crypto.subtle.sign('HMAC', ctx.hmacKey, encoded);
+    return bytesToHex(macBuffer);
+  }
+
   return computeDigest(payload);
 };
 
-// ================= IndexedDB Dual Vault Helpers =================
-
-let idbPromise: Promise<IDBDatabase | null> | null = null;
-
-const getIDB = (): Promise<IDBDatabase | null> => {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  if (!idbPromise) {
-    idbPromise = new Promise<IDBDatabase | null>((resolve) => {
-      try {
-        const req = indexedDB.open(IDB_NAME, 1);
-        req.onupgradeneeded = (e) => {
-          const db = (e.target as IDBOpenDBRequest).result;
-          if (!db.objectStoreNames.contains(IDB_STORE)) {
-            db.createObjectStore(IDB_STORE, { keyPath: 'key' });
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => {
-          idbPromise = null;
-          resolve(null);
-        };
-        req.onblocked = () => {
-          idbPromise = null;
-          resolve(null);
-        };
-      } catch {
-        idbPromise = null;
-        resolve(null);
-      }
-    });
+/**
+ * Verifies integrity tag, schema version, and anti-downgrade algorithm rules for a baseline record.
+ */
+export const verifyRecordIntegrity = async (record: SignedBaselineRecord): Promise<boolean> => {
+  if (
+    !record ||
+    typeof record !== 'object' ||
+    typeof record.v !== 'number' ||
+    typeof record.key !== 'string' ||
+    typeof record.hash !== 'string' ||
+    typeof record.timestamp !== 'number' ||
+    !Number.isFinite(record.timestamp) ||
+    typeof record.anchor !== 'string' ||
+    typeof record.sig !== 'string' ||
+    record.sig.length === 0
+  ) {
+    return false;
   }
-  return idbPromise;
+
+  if (record.v !== SEC_VERSION) {
+    return false;
+  }
+
+  const ctx = await getSigningContext();
+  const recordAlg = record.alg;
+
+  // Anti-downgrade: when WebCrypto HMAC is active, never accept digest-fallback or untyped records
+  if (ctx.alg === 'hmac-sha256') {
+    if (recordAlg !== 'hmac-sha256' || !ctx.hmacKey || typeof TextEncoder === 'undefined') {
+      return false;
+    }
+    const sigBytes = hexToUint8Array(record.sig);
+    if (!sigBytes) return false;
+    try {
+      const payload = canonicalIntegrityPayload(
+        record.v,
+        recordAlg,
+        record.key,
+        record.hash,
+        record.timestamp,
+        record.anchor
+      );
+      const encoded = new TextEncoder().encode(payload);
+      return await crypto.subtle.verify('HMAC', ctx.hmacKey, sigBytes, encoded);
+    } catch {
+      return false;
+    }
+  }
+
+  if (recordAlg !== 'digest-fallback') {
+    return false;
+  }
+  const expected = await computeDigest(
+    canonicalIntegrityPayload(record.v, recordAlg, record.key, record.hash, record.timestamp, record.anchor)
+  );
+  return record.sig === expected;
 };
 
 const getIdbRecord = async (key: string): Promise<SignedBaselineRecord | null> => {
@@ -149,7 +396,7 @@ const getIdbRecord = async (key: string): Promise<SignedBaselineRecord | null> =
         const tx = db.transaction(IDB_STORE, 'readonly');
         const store = tx.objectStore(IDB_STORE);
         const req = store.get(key);
-        req.onsuccess = () => resolve(req.result || null);
+        req.onsuccess = () => resolve((req.result as SignedBaselineRecord | undefined) || null);
         req.onerror = () => resolve(null);
       } catch {
         resolve(null);
@@ -169,7 +416,7 @@ const getAllIdbRecords = async (): Promise<SignedBaselineRecord[]> => {
         const tx = db.transaction(IDB_STORE, 'readonly');
         const store = tx.objectStore(IDB_STORE);
         const req = store.getAll();
-        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as SignedBaselineRecord[]) : []);
         req.onerror = () => resolve([]);
       } catch {
         resolve([]);
@@ -220,15 +467,19 @@ const deleteIdbRecord = async (key: string): Promise<void> => {
   }
 };
 
-const clearIdbRecords = async (): Promise<void> => {
+const clearIdbStores = async (clearKeys: boolean): Promise<void> => {
   try {
     const db = await getIDB();
     if (!db) return;
+    const stores = clearKeys && db.objectStoreNames.contains(IDB_KEY_STORE)
+      ? [IDB_STORE, IDB_KEY_STORE]
+      : [IDB_STORE];
     return new Promise<void>((resolve) => {
       try {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        const store = tx.objectStore(IDB_STORE);
-        store.clear();
+        const tx = db.transaction(stores, 'readwrite');
+        stores.forEach((storeName) => {
+          tx.objectStore(storeName).clear();
+        });
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -253,12 +504,23 @@ const getLocalStorageRecord = (
     if (!raw) return { record: null, raw: null, isTamperedRaw: false };
 
     try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && parsed.key === key && parsed.sig && parsed.hash) {
+      const parsed = JSON.parse(raw) as Partial<SignedBaselineRecord> | null;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        parsed.key === key &&
+        typeof parsed.v === 'number' &&
+        typeof parsed.timestamp === 'number' &&
+        typeof parsed.anchor === 'string' &&
+        typeof parsed.sig === 'string' &&
+        parsed.sig.length > 0 &&
+        typeof parsed.hash === 'string' &&
+        parsed.hash.length > 0
+      ) {
         return { record: parsed as SignedBaselineRecord, raw, isTamperedRaw: false };
       }
     } catch {
-      // JSON parse error means manual tampering
+      // JSON parse error means external corruption/tampering
     }
     return { record: null, raw, isTamperedRaw: true };
   } catch {
@@ -274,6 +536,15 @@ const setLocalStorageRecord = (record: SignedBaselineRecord): void => {
     // Ignore storage quota errors
   }
 };
+
+const recordsMatchExactly = (a: SignedBaselineRecord, b: SignedBaselineRecord): boolean =>
+  a.v === b.v &&
+  (a.alg || 'digest-fallback') === (b.alg || 'digest-fallback') &&
+  a.key === b.key &&
+  a.hash === b.hash &&
+  a.timestamp === b.timestamp &&
+  a.anchor === b.anchor &&
+  a.sig === b.sig;
 
 // ================= Main Verification Engine =================
 
@@ -295,29 +566,16 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  if (!lsResult.record && idbRecord) {
-    const expectedSig = await generateSignature(idbRecord.key, idbRecord.hash, idbRecord.timestamp, idbRecord.anchor);
-    if (idbRecord.sig === expectedSig) {
-      setLocalStorageRecord(idbRecord);
-      sessionCache.set(key, idbRecord);
-
-      if (idbRecord.hash === currentHash) {
-        return { status: 'MATCH', storedBaseline: idbRecord.hash, currentHash };
-      }
-      return { status: 'MISMATCH', storedBaseline: idbRecord.hash, currentHash };
-    }
-    return {
-      status: 'TAMPERED',
-      reason: 'sig_invalid',
-      currentHash
-    };
-  }
-
   if (!lsResult.record && !idbRecord && !cached) {
+    const ctx = await getSigningContext();
     const timestamp = Date.now();
-    const signature = await generateSignature(key, currentHash, timestamp, envAnchor);
+    const signature = await generateSignature(key, currentHash, timestamp, envAnchor, {
+      v: SEC_VERSION,
+      alg: ctx.alg
+    });
     const newRecord: SignedBaselineRecord = {
       v: SEC_VERSION,
+      alg: ctx.alg,
       key,
       hash: currentHash,
       timestamp,
@@ -345,14 +603,17 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  const expectedSignature = await generateSignature(
-    baselineRecord.key,
-    baselineRecord.hash,
-    baselineRecord.timestamp,
-    baselineRecord.anchor
-  );
+  // 1. Verify schema version & HMAC/digest integrity on the primary record BEFORE any repair write
+  if (typeof baselineRecord.v === 'number' && baselineRecord.v < SEC_VERSION) {
+    return {
+      status: 'TAMPERED',
+      reason: 'legacy_tampered',
+      storedBaseline: baselineRecord.hash,
+      currentHash
+    };
+  }
 
-  if (baselineRecord.sig !== expectedSignature) {
+  if (!(await verifyRecordIntegrity(baselineRecord))) {
     return {
       status: 'TAMPERED',
       reason: 'sig_invalid',
@@ -361,6 +622,20 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
+  // 2. Verify cross-storage consistency when both IndexedDB and LocalStorage copies exist
+  if (lsResult.record && idbRecord) {
+    const idbValid = await verifyRecordIntegrity(idbRecord);
+    if (!idbValid || !recordsMatchExactly(lsResult.record, idbRecord)) {
+      return {
+        status: 'TAMPERED',
+        reason: 'desync_storage',
+        storedBaseline: idbRecord.hash,
+        currentHash
+      };
+    }
+  }
+
+  // 3. Verify environment anchor BEFORE any LocalStorage / IndexedDB recovery write
   if (baselineRecord.anchor !== envAnchor) {
     return {
       status: 'TAMPERED',
@@ -370,15 +645,17 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  if (idbRecord && lsResult.record && idbRecord.hash !== lsResult.record.hash) {
+  // 4. Verify active in-session frozen cache consistency
+  if (cached && !recordsMatchExactly(cached, baselineRecord)) {
     return {
       status: 'TAMPERED',
       reason: 'desync_storage',
-      storedBaseline: idbRecord.hash,
+      storedBaseline: cached.hash,
       currentHash
     };
   }
 
+  // 4. All checks passed; safely repair missing mirror copies
   sessionCache.set(key, baselineRecord);
   if (!lsResult.record) setLocalStorageRecord(baselineRecord);
   if (!idbRecord) await setIdbRecord(baselineRecord);
@@ -439,13 +716,14 @@ export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
     const record = lsRes.record || idbRec;
     if (!record) continue;
 
-    const expectedSig = await generateSignature(record.key, record.hash, record.timestamp, record.anchor);
-    const sigValid = record.sig === expectedSig;
-    const anchorMatches = record.anchor === envAnchor;
+    const primaryValid = await verifyRecordIntegrity(record);
+    const idbValid = idbRec ? await verifyRecordIntegrity(idbRec) : true;
+    const sigValid = primaryValid && idbValid;
+    const anchorMatches = record.anchor === envAnchor && (!idbRec || idbRec.anchor === envAnchor);
 
     let storageSync: BaselineInspectItem['storageSync'] = 'synced';
     if (lsRes.record && idbRec) {
-      storageSync = lsRes.record.hash === idbRec.hash && lsRes.record.sig === idbRec.sig ? 'synced' : 'desync';
+      storageSync = recordsMatchExactly(lsRes.record, idbRec) ? 'synced' : 'desync';
     } else if (lsRes.record && !idbRec) {
       storageSync = 'ls_only';
     } else if (!lsRes.record && idbRec) {
@@ -474,7 +752,7 @@ export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
 };
 
 /**
- * Removes a single secure baseline from In-Memory, IndexedDB, and LocalStorage.
+ * Removes a single baseline from In-Memory, IndexedDB, and LocalStorage.
  */
 export const clearSecureBaseline = async (key: string): Promise<void> => {
   sessionCache.delete(key);
@@ -489,11 +767,12 @@ export const clearSecureBaseline = async (key: string): Promise<void> => {
 };
 
 /**
- * Securely clears all baselines from In-Memory, IndexedDB, and LocalStorage
+ * Clears all baselines and rotates the browser-local HMAC key.
  */
 export const clearAllSecureBaselines = async (): Promise<void> => {
   sessionCache.clear();
-  await clearIdbRecords();
+  await clearIdbStores(true);
+  signingContextPromise = null;
 
   if (typeof localStorage !== 'undefined') {
     const keysToRemove: string[] = [];

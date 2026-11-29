@@ -8,7 +8,9 @@ import {
   clearAllSecureBaselines,
   clearSecureBaseline,
   getEnvironmentAnchor,
-  listSecureBaselines
+  getVaultProtectionMode,
+  listSecureBaselines,
+  VaultProtectionMode
 } from './secureBaseline';
 
 interface BaselineVaultPanelProps {
@@ -19,6 +21,7 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
   const toast = useToast();
   const [items, setItems] = useState<BaselineInspectItem[]>([]);
   const [anchorPrefix, setAnchorPrefix] = useState<string>('—');
+  const [protectionMode, setProtectionMode] = useState<VaultProtectionMode>('webcrypto-session');
   const [loading, setLoading] = useState(true);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
@@ -26,9 +29,14 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
   const refreshVault = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, anchor] = await Promise.all([listSecureBaselines(), getEnvironmentAnchor()]);
+      const [list, anchor, mode] = await Promise.all([
+        listSecureBaselines(),
+        getEnvironmentAnchor(),
+        getVaultProtectionMode()
+      ]);
       setItems(list);
       setAnchorPrefix(anchor.slice(0, 16));
+      setProtectionMode(mode);
     } finally {
       setLoading(false);
     }
@@ -50,7 +58,18 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
     setConfirmClearAll(false);
     setConfirmKey(null);
     await refreshVault();
-    toast.success(t.vault_cleared_toast || 'All secure baselines cleared.');
+    toast.success(t.vault_cleared_toast || 'All baseline records and local vault keys cleared.');
+  };
+
+  const getModeLabel = (mode: VaultProtectionMode): string => {
+    switch (mode) {
+      case 'webcrypto-idb':
+        return t.vault_mode_webcrypto_idb || 'WebCrypto HMAC (Non-Extractable · IndexedDB)';
+      case 'webcrypto-session':
+        return t.vault_mode_webcrypto_session || 'WebCrypto HMAC (Non-Extractable · Session)';
+      default:
+        return t.vault_mode_checksum_fallback || 'SHA-256 Digest Fallback (Local Consistency)';
+    }
   };
 
   const getSyncLabel = (sync: BaselineInspectItem['storageSync']): string => {
@@ -88,28 +107,34 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
     return (
       <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium text-xs whitespace-nowrap">
         <ShieldAlert size={13} />
-        <span>{t.vault_status_tampered || 'Tampered'}</span>
+        <span>{t.vault_status_tampered || 'Integrity Failed'}</span>
       </span>
     );
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-800/90 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 bg-white dark:bg-slate-800/90 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80">
         <div className="flex items-start gap-3 min-w-0">
           <Database className="text-indigo-500 shrink-0 mt-0.5" size={20} />
-          <div className="space-y-1 min-w-0">
+          <div className="space-y-1.5 min-w-0">
             <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {t.vault_title || 'Secure Baseline Dual-Vault'}
+              {t.vault_title || 'Dual-Store Baseline Integrity Vault'}
             </h4>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
               {t.vault_desc ||
-                'Inspects digitally signed cross-session baselines synchronized between IndexedDB and LocalStorage. Resetting clears stored anchors so subsequent scans recalibrate.'}
+                'Inspects cross-session baselines synchronized between IndexedDB and LocalStorage for accidental-tamper and consistency checks. Resetting clears stored anchors and rotates the local HMAC key.'}
             </p>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums pt-0.5">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              {t.vault_threat_note ||
+                'Client-side scope: Detects single-store clearing, JSON corruption, and environment drift using a browser-local non-extractable HMAC key; without a server secret, it does not protect against active same-origin scripts or DevTools.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums pt-0.5">
               <span>{t.vault_total_records || 'Records'}: {items.length}</span>
-              <span className="mx-2">·</span>
+              <span>·</span>
               <span>{t.vault_anchor_label || 'Env Anchor'}: {anchorPrefix}...</span>
+              <span>·</span>
+              <span>{t.vault_mode_label || 'Integrity'}: {getModeLabel(protectionMode)}</span>
             </div>
           </div>
         </div>
@@ -164,10 +189,10 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
         ) : items.length === 0 ? (
           <div className="p-8 text-center space-y-1.5">
             <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
-              {t.vault_empty || 'No signed fingerprint baselines are stored yet.'}
+              {t.vault_empty || 'No baseline records are stored yet.'}
             </p>
             <p className="text-[11px] text-slate-400 dark:text-slate-500">
-              {t.vault_desc || 'Run Render & Audio or Media Devices diagnostics to anchor clean baselines.'}
+              {t.vault_empty_hint || 'Run Render & Audio or Media Devices diagnostics to anchor cross-session baselines.'}
             </p>
           </div>
         ) : (
@@ -176,7 +201,7 @@ export const BaselineVaultPanel: React.FC<BaselineVaultPanelProps> = ({ t }) => 
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-900/40">
                   <th className="py-2.5 px-4">{t.vault_col_key || 'Baseline Key'}</th>
-                  <th className="py-2.5 px-4">{t.vault_col_status || 'Signature'}</th>
+                  <th className="py-2.5 px-4">{t.vault_col_status || 'Integrity'}</th>
                   <th className="py-2.5 px-4">{t.vault_col_sync || 'Dual-Store'}</th>
                   <th className="py-2.5 px-4">{t.vault_col_hash || 'Hash Prefix'}</th>
                   <th className="py-2.5 px-4">{t.vault_col_time || 'Recorded At'}</th>

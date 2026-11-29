@@ -337,6 +337,12 @@ export interface PoisoningTranslations {
   vault_col_action?: string;
   vault_refresh?: string;
   vault_loading?: string;
+  vault_mode_label?: string;
+  vault_mode_webcrypto_idb?: string;
+  vault_mode_webcrypto_session?: string;
+  vault_mode_checksum_fallback?: string;
+  vault_threat_note?: string;
+  vault_empty_hint?: string;
 
   // Evidence Matrix & Export Keys
   confidence_label?: string;

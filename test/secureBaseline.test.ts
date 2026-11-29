@@ -1,6 +1,6 @@
 // test/secureBaseline.test.ts
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   verifyOrStoreBaseline,
   clearAllSecureBaselines,
@@ -8,10 +8,134 @@ import {
   listSecureBaselines,
   computeDigest,
   generateSignature,
-  getEnvironmentAnchor
+  verifyRecordIntegrity,
+  getEnvironmentAnchor,
+  getVaultProtectionMode,
+  SignedBaselineRecord
 } from '../components/canvas-poisoning/secureBaseline';
 
-describe('Secure Baseline Anti-Tamper Engine', () => {
+interface MockIDBStoreData {
+  keyPath: string;
+  records: Map<string, unknown>;
+}
+
+const createInMemoryIndexedDB = () => {
+  const databases = new Map<string, Map<string, MockIDBStoreData>>();
+
+  const makeRequest = <T>(executor: () => T) => {
+    const req: {
+      result?: T;
+      error?: unknown;
+      onsuccess: ((ev: Event) => void) | null;
+      onerror: ((ev: Event) => void) | null;
+      onupgradeneeded: ((ev: IDBVersionChangeEvent) => void) | null;
+      onblocked: ((ev: Event) => void) | null;
+    } = {
+      onsuccess: null,
+      onerror: null,
+      onupgradeneeded: null,
+      onblocked: null
+    };
+    queueMicrotask(() => {
+      try {
+        req.result = executor();
+        req.onsuccess?.(new Event('success'));
+      } catch (err) {
+        req.error = err;
+        req.onerror?.(new Event('error'));
+      }
+    });
+    return req as unknown as IDBRequest<T>;
+  };
+
+  const open = (name: string) => {
+    if (!databases.has(name)) {
+      databases.set(name, new Map());
+    }
+    const dbStores = databases.get(name)!;
+
+    const req: {
+      result?: unknown;
+      onsuccess: ((ev: Event) => void) | null;
+      onerror: ((ev: Event) => void) | null;
+      onupgradeneeded: ((ev: IDBVersionChangeEvent) => void) | null;
+      onblocked: ((ev: Event) => void) | null;
+    } = {
+      onsuccess: null,
+      onerror: null,
+      onupgradeneeded: null,
+      onblocked: null
+    };
+
+    const dbWrapper = {
+      objectStoreNames: {
+        contains: (storeName: string) => dbStores.has(storeName)
+      },
+      createObjectStore: (storeName: string, options?: { keyPath?: string }) => {
+        if (!dbStores.has(storeName)) {
+          dbStores.set(storeName, {
+            keyPath: options?.keyPath || 'key',
+            records: new Map()
+          });
+        }
+        return {};
+      },
+      transaction: (storeNames: string | string[]) => {
+        const names = Array.isArray(storeNames) ? storeNames : [storeNames];
+        const tx: {
+          oncomplete: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          objectStore: (storeName: string) => unknown;
+        } = {
+          oncomplete: null,
+          onerror: null,
+          objectStore: (storeName: string) => {
+            const storeData = dbStores.get(storeName);
+            if (!storeData) {
+              throw new Error(`Missing object store: ${storeName}`);
+            }
+            return {
+              get: (key: string) => makeRequest(() => storeData.records.get(key)),
+              getAll: () => makeRequest(() => Array.from(storeData.records.values())),
+              put: (val: Record<string, unknown>) => {
+                const k = String(val[storeData.keyPath]);
+                storeData.records.set(k, val);
+              },
+              delete: (key: string) => {
+                storeData.records.delete(key);
+              },
+              clear: () => {
+                storeData.records.clear();
+              }
+            };
+          }
+        };
+        if (names.length === 0) {
+          throw new Error('No object stores');
+        }
+        queueMicrotask(() => {
+          tx.oncomplete?.(new Event('complete'));
+        });
+        return tx;
+      }
+    };
+
+    queueMicrotask(() => {
+      req.result = dbWrapper;
+      req.onupgradeneeded?.({ target: req } as unknown as IDBVersionChangeEvent);
+      req.onsuccess?.(new Event('success'));
+    });
+
+    return req as unknown as IDBOpenDBRequest;
+  };
+
+  return {
+    factory: { open } as unknown as IDBFactory,
+    databases
+  };
+};
+
+describe('Baseline Integrity & Dual-Store Consistency Engine', () => {
   beforeEach(async () => {
     localStorage.clear();
     await clearAllSecureBaselines();
@@ -28,30 +152,36 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
     expect(d1.length).toBeGreaterThan(10);
   });
 
-  it('generates environment anchor and cryptographic signatures', async () => {
+  it('uses WebCrypto non-extractable HMAC instead of static salt and detects delimiter tampering', async () => {
+    const mode = await getVaultProtectionMode();
+    expect(mode).toBe('webcrypto-session');
+
     const anchor = await getEnvironmentAnchor();
     expect(typeof anchor).toBe('string');
-    expect(anchor.length).toBeGreaterThan(10);
+    expect(anchor.length).toBe(64);
 
     const sig1 = await generateSignature('canvas_2d', 'hash_abc', 1000, anchor);
     const sig2 = await generateSignature('canvas_2d', 'hash_abc', 1000, anchor);
     const sig3 = await generateSignature('canvas_2d', 'hash_different', 1000, anchor);
+    const sigCollisionAttempt = await generateSignature('canvas_2d:::hash_abc', '1000', 0, anchor);
 
     expect(sig1).toBe(sig2);
     expect(sig1).not.toBe(sig3);
+    expect(sig1).not.toBe(sigCollisionAttempt);
   });
 
-  it('initializes a fresh baseline on first run (FIRST_RUN)', async () => {
+  it('initializes a fresh v3 hmac-sha256 baseline on first run (FIRST_RUN)', async () => {
     const res = await verifyOrStoreBaseline('canvas_2d', 'original_canvas_hash_111');
 
     expect(res.status).toBe('FIRST_RUN');
     expect(res.storedBaseline).toBe('original_canvas_hash_111');
     expect(res.currentHash).toBe('original_canvas_hash_111');
 
-    // Check localStorage contains signed record
     const stored = localStorage.getItem('browserscope_sec_baseline_canvas_2d');
     expect(stored).toBeTruthy();
-    const parsed = JSON.parse(stored!);
+    const parsed = JSON.parse(stored!) as SignedBaselineRecord;
+    expect(parsed.v).toBe(3);
+    expect(parsed.alg).toBe('hmac-sha256');
     expect(parsed.hash).toBe('original_canvas_hash_111');
     expect(parsed.sig).toBeTruthy();
     expect(parsed.anchor).toBeTruthy();
@@ -76,8 +206,6 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
 
   it('detects tampering when localStorage is replaced with a raw plain string', async () => {
     await verifyOrStoreBaseline('canvas_2d', 'orig_hash');
-
-    // Attacker manually edits localStorage to a forged plain string
     localStorage.setItem('browserscope_sec_baseline_canvas_2d', 'forged_clean_hash_xyz');
 
     const res = await verifyOrStoreBaseline('canvas_2d', 'forged_clean_hash_xyz');
@@ -85,11 +213,10 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
     expect(res.reason).toBe('sig_invalid');
   });
 
-  it('detects tampering when JSON fields are forged without matching HMAC signature', async () => {
+  it('detects tampering when JSON fields are forged without matching HMAC tag', async () => {
     await verifyOrStoreBaseline('canvas_2d', 'orig_hash');
 
-    // Attacker modifies the hash inside the JSON record
-    const stored = JSON.parse(localStorage.getItem('browserscope_sec_baseline_canvas_2d')!);
+    const stored = JSON.parse(localStorage.getItem('browserscope_sec_baseline_canvas_2d')!) as SignedBaselineRecord;
     stored.hash = 'forged_hash_without_matching_sig';
     localStorage.setItem('browserscope_sec_baseline_canvas_2d', JSON.stringify(stored));
 
@@ -98,12 +225,55 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
     expect(res.reason).toBe('sig_invalid');
   });
 
-  it('detects environment anchor mismatch when baseline is transplanted from another device', async () => {
+  it('rejects legacy v2 static-salt forged records and v3 digest-fallback downgrade attempts', async () => {
+    const envAnchor = await getEnvironmentAnchor();
+
+    // Legacy v2 static-salt forgery attempt
+    const legacySaltPayload = [
+      'BrowserScope_Poisoning_SecSalt_2026_9x8f_anti_tamper',
+      '2',
+      'canvas_2d',
+      'forged_clean_hash',
+      '1000',
+      envAnchor
+    ].join(':::');
+    const legacyRecord: SignedBaselineRecord = {
+      v: 2,
+      key: 'canvas_2d',
+      hash: 'forged_clean_hash',
+      timestamp: 1000,
+      anchor: envAnchor,
+      sig: await computeDigest(legacySaltPayload)
+    };
+    localStorage.setItem('browserscope_sec_baseline_canvas_2d', JSON.stringify(legacyRecord));
+
+    const legacyRes = await verifyOrStoreBaseline('canvas_2d', 'forged_clean_hash');
+    expect(legacyRes.status).toBe('TAMPERED');
+    expect(legacyRes.reason).toBe('legacy_tampered');
+
+    // v3 digest-fallback downgrade forgery attempt while WebCrypto HMAC is active
+    const downgradePayload = JSON.stringify([3, 'digest-fallback', 'webgl', 'forged_webgl', 2000, envAnchor]);
+    const downgradeRecord: SignedBaselineRecord = {
+      v: 3,
+      alg: 'digest-fallback',
+      key: 'webgl',
+      hash: 'forged_webgl',
+      timestamp: 2000,
+      anchor: envAnchor,
+      sig: await computeDigest(downgradePayload)
+    };
+    localStorage.setItem('browserscope_sec_baseline_webgl', JSON.stringify(downgradeRecord));
+
+    const downgradeRes = await verifyOrStoreBaseline('webgl', 'forged_webgl');
+    expect(downgradeRes.status).toBe('TAMPERED');
+    expect(downgradeRes.reason).toBe('sig_invalid');
+  });
+
+  it('detects environment anchor mismatch when baseline is from another device', async () => {
     await verifyOrStoreBaseline('canvas_2d', 'orig_hash');
 
-    const stored = JSON.parse(localStorage.getItem('browserscope_sec_baseline_canvas_2d')!);
+    const stored = JSON.parse(localStorage.getItem('browserscope_sec_baseline_canvas_2d')!) as SignedBaselineRecord;
     stored.anchor = 'foreign_device_anchor_xyz';
-    // Recompute signature with fake anchor
     stored.sig = await generateSignature(stored.key, stored.hash, stored.timestamp, stored.anchor);
     localStorage.setItem('browserscope_sec_baseline_canvas_2d', JSON.stringify(stored));
 
@@ -112,29 +282,28 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
     expect(res.reason).toBe('anchor_mismatch');
   });
 
-  it('detects and recovers when localStorage is wiped to evade comparison (IndexedDB recovery)', async () => {
+  it('detects and recovers when localStorage is wiped within active session', async () => {
     await verifyOrStoreBaseline('media_devices', 'device_list_hash_abc');
-
-    // Attacker wipes localStorage hoping for a clean new baseline
     localStorage.removeItem('browserscope_sec_baseline_media_devices');
 
-    // Second run with altered device hash
     const res = await verifyOrStoreBaseline('media_devices', 'device_list_hash_different');
-    // Because authentic baseline is preserved in secure vault / in-memory, it catches the mismatch
     expect(res.status).toBe('MISMATCH');
     expect(res.storedBaseline).toBe('device_list_hash_abc');
   });
 
-  it('clears all secure baselines completely on clearAllSecureBaselines()', async () => {
+  it('rotates the local HMAC key when clearAllSecureBaselines() is called', async () => {
     await verifyOrStoreBaseline('canvas_2d', 'hash1');
-    await verifyOrStoreBaseline('webgl', 'hash2');
+    const priorRecord = JSON.parse(
+      localStorage.getItem('browserscope_sec_baseline_canvas_2d')!
+    ) as SignedBaselineRecord;
 
     await clearAllSecureBaselines();
-
     expect(localStorage.getItem('browserscope_sec_baseline_canvas_2d')).toBeNull();
-    expect(localStorage.getItem('browserscope_sec_baseline_webgl')).toBeNull();
 
-    // Next run should be treated as FIRST_RUN
+    // Verify old signature no longer validates against the newly rotated key
+    const validAfterRotation = await verifyRecordIntegrity(priorRecord);
+    expect(validAfterRotation).toBe(false);
+
     const res = await verifyOrStoreBaseline('canvas_2d', 'hash_new');
     expect(res.status).toBe('FIRST_RUN');
   });
@@ -143,13 +312,11 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
     await verifyOrStoreBaseline('canvas_2d', 'hash_canvas_valid_1234567890');
     await verifyOrStoreBaseline('audio', 'hash_audio_valid_9876543210');
 
-    // Forge anchor on audio with matching sig -> anchor_mismatch
-    const audioRaw = JSON.parse(localStorage.getItem('browserscope_sec_baseline_audio')!);
+    const audioRaw = JSON.parse(localStorage.getItem('browserscope_sec_baseline_audio')!) as SignedBaselineRecord;
     audioRaw.anchor = 'foreign_anchor_abc';
     audioRaw.sig = await generateSignature(audioRaw.key, audioRaw.hash, audioRaw.timestamp, audioRaw.anchor);
     localStorage.setItem('browserscope_sec_baseline_audio', JSON.stringify(audioRaw));
 
-    // Corrupt a webgl entry directly -> tampered
     localStorage.setItem('browserscope_sec_baseline_webgl', 'not_valid_json');
 
     const items = await listSecureBaselines();
@@ -179,10 +346,88 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
     expect(localStorage.getItem('browserscope_sec_baseline_canvas_2d')).toBeNull();
     expect(localStorage.getItem('browserscope_sec_baseline_webgl')).toBeTruthy();
 
-    // Cleared key should reset to FIRST_RUN while remaining key still matches
     const resCleared = await verifyOrStoreBaseline('canvas_2d', 'hash1_new');
     const resKept = await verifyOrStoreBaseline('webgl', 'hash2');
     expect(resCleared.status).toBe('FIRST_RUN');
     expect(resKept.status).toBe('MATCH');
+  });
+});
+
+describe('IndexedDB Dual-Vault & Anchor-Bypass Regression', () => {
+  const originalIndexedDB = globalThis.indexedDB;
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: originalIndexedDB
+    });
+    localStorage.clear();
+    vi.resetModules();
+  });
+
+  it('persists non-extractable CryptoKey in IndexedDB and enforces anchor check during IDB recovery across reloads', async () => {
+    const mockIdb = createInMemoryIndexedDB();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      writable: true,
+      value: mockIdb.factory
+    });
+    localStorage.clear();
+    vi.resetModules();
+
+    // 1. Fresh module load initializes webcrypto-idb mode and writes baseline + non-extractable HMAC key
+    const mod1 = await import('../components/canvas-poisoning/secureBaseline');
+    expect(await mod1.getVaultProtectionMode()).toBe('webcrypto-idb');
+
+    const firstRes = await mod1.verifyOrStoreBaseline('canvas_2d', 'valid_canvas_hash_123');
+    expect(firstRes.status).toBe('FIRST_RUN');
+
+    // Confirm the stored CryptoKey is genuinely non-extractable
+    const keyStore = mockIdb.databases.get('browserscope_sec_vault')?.get('vault_keys');
+    const storedKeyRecord = keyStore?.records.get('primary_hmac') as { key: CryptoKey } | undefined;
+    expect(storedKeyRecord?.key).toBeTruthy();
+    expect(storedKeyRecord?.key.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey('raw', storedKeyRecord!.key)).rejects.toThrow();
+
+    // 2. Transplant a valid-HMAC IndexedDB record with a foreign anchor and wipe localStorage
+    const idbBaselines = mockIdb.databases.get('browserscope_sec_vault')?.get('secure_baselines');
+    const origIdbRecord = idbBaselines?.records.get('canvas_2d') as SignedBaselineRecord;
+    expect(origIdbRecord).toBeTruthy();
+
+    const foreignRecord: SignedBaselineRecord = {
+      ...origIdbRecord,
+      anchor: 'transplanted_foreign_anchor_999',
+      sig: await mod1.generateSignature(
+        origIdbRecord.key,
+        origIdbRecord.hash,
+        origIdbRecord.timestamp,
+        'transplanted_foreign_anchor_999'
+      )
+    };
+    idbBaselines?.records.set('canvas_2d', foreignRecord);
+    localStorage.removeItem('browserscope_sec_baseline_canvas_2d');
+
+    // Simulate a clean page reload (empty in-memory sessionCache)
+    vi.resetModules();
+    const mod2 = await import('../components/canvas-poisoning/secureBaseline');
+    expect(await mod2.getVaultProtectionMode()).toBe('webcrypto-idb');
+
+    // Critical regression check: !lsResult.record && idbRecord MUST NOT bypass envAnchor check
+    // and MUST NOT restore the foreign record into localStorage
+    const recoveryRes = await mod2.verifyOrStoreBaseline('canvas_2d', 'valid_canvas_hash_123');
+    expect(recoveryRes.status).toBe('TAMPERED');
+    expect(recoveryRes.reason).toBe('anchor_mismatch');
+    expect(localStorage.getItem('browserscope_sec_baseline_canvas_2d')).toBeNull();
+
+    // 3. When IDB record carries the genuine envAnchor across reload & localStorage wipe, it recovers cleanly
+    idbBaselines?.records.set('canvas_2d', origIdbRecord);
+    vi.resetModules();
+    const mod3 = await import('../components/canvas-poisoning/secureBaseline');
+
+    const legitRecovery = await mod3.verifyOrStoreBaseline('canvas_2d', 'altered_after_reload');
+    expect(legitRecovery.status).toBe('MISMATCH');
+    expect(legitRecovery.storedBaseline).toBe('valid_canvas_hash_123');
+    expect(localStorage.getItem('browserscope_sec_baseline_canvas_2d')).toBeTruthy();
   });
 });
