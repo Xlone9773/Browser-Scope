@@ -1,5 +1,6 @@
-// src/components/canvas-poisoning/secureBaseline.ts
+// components/canvas-poisoning/secureBaseline.ts
 
+import { BaselineInspectItem } from './types';
 import { hashString } from './utils';
 
 export interface SignedBaselineRecord {
@@ -22,6 +23,7 @@ const SEC_VERSION = 2;
 const APP_SECRET_SALT = 'BrowserScope_Poisoning_SecSalt_2026_9x8f_anti_tamper';
 const IDB_NAME = 'browserscope_sec_vault';
 const IDB_STORE = 'secure_baselines';
+const LS_PREFIX = 'browserscope_sec_baseline_';
 
 // In-Memory Session Cache (freezes baseline during the active browser session to prevent runtime DOM injection)
 const sessionCache = new Map<string, SignedBaselineRecord>();
@@ -41,7 +43,6 @@ export const computeDigest = async (content: string): Promise<string> => {
     }
   }
 
-  // Robust multi-round cryptographic hash fallback
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < content.length; i++) {
@@ -74,7 +75,6 @@ export const getEnvironmentAnchor = async (): Promise<string> => {
     parts.push(String(navigator.languages ? navigator.languages.join(',') : navigator.language || ''));
   }
 
-  // Safe WebGL Renderer anchor
   try {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
@@ -123,8 +123,16 @@ const getIDB = (): Promise<IDBDatabase | null> => {
           }
         };
         req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
+        req.onerror = () => {
+          idbPromise = null;
+          resolve(null);
+        };
+        req.onblocked = () => {
+          idbPromise = null;
+          resolve(null);
+        };
       } catch {
+        idbPromise = null;
         resolve(null);
       }
     });
@@ -152,6 +160,26 @@ const getIdbRecord = async (key: string): Promise<SignedBaselineRecord | null> =
   }
 };
 
+const getAllIdbRecords = async (): Promise<SignedBaselineRecord[]> => {
+  try {
+    const db = await getIDB();
+    if (!db) return [];
+    return new Promise<SignedBaselineRecord[]>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const store = tx.objectStore(IDB_STORE);
+        const req = store.getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+  } catch {
+    return [];
+  }
+};
+
 const setIdbRecord = async (record: SignedBaselineRecord): Promise<void> => {
   try {
     const db = await getIDB();
@@ -169,6 +197,26 @@ const setIdbRecord = async (record: SignedBaselineRecord): Promise<void> => {
     });
   } catch {
     // Ignore IDB errors
+  }
+};
+
+const deleteIdbRecord = async (key: string): Promise<void> => {
+  try {
+    const db = await getIDB();
+    if (!db) return;
+    return new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        const store = tx.objectStore(IDB_STORE);
+        store.delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  } catch {
+    // Ignore
   }
 };
 
@@ -194,9 +242,11 @@ const clearIdbRecords = async (): Promise<void> => {
 
 // ================= LocalStorage Helpers =================
 
-const getStorageKey = (key: string) => `browserscope_sec_baseline_${key}`;
+const getStorageKey = (key: string) => `${LS_PREFIX}${key}`;
 
-const getLocalStorageRecord = (key: string): { record: SignedBaselineRecord | null; raw: string | null; isTamperedRaw: boolean } => {
+const getLocalStorageRecord = (
+  key: string
+): { record: SignedBaselineRecord | null; raw: string | null; isTamperedRaw: boolean } => {
   if (typeof localStorage === 'undefined') return { record: null, raw: null, isTamperedRaw: false };
   try {
     const raw = localStorage.getItem(getStorageKey(key));
@@ -208,7 +258,7 @@ const getLocalStorageRecord = (key: string): { record: SignedBaselineRecord | nu
         return { record: parsed as SignedBaselineRecord, raw, isTamperedRaw: false };
       }
     } catch {
-      // JSON parse error means someone modified it to non-JSON or plain string
+      // JSON parse error means manual tampering
     }
     return { record: null, raw, isTamperedRaw: true };
   } catch {
@@ -227,14 +277,6 @@ const setLocalStorageRecord = (record: SignedBaselineRecord): void => {
 
 // ================= Main Verification Engine =================
 
-/**
- * Validates or initializes a secure fingerprint baseline.
- * Detects:
- *  1. Malicious raw string modification in localStorage (missing/broken HMAC signature).
- *  2. Selective deletion of localStorage to force fake clean first-run (IndexedDB desync).
- *  3. Cross-device / Cross-profile transplantation (Environment anchor mismatch).
- *  4. Seed-based persistent poisoning (Fingerprint mismatch against genuine baseline).
- */
 export const verifyOrStoreBaseline = async (
   key: string,
   currentHash: string
@@ -245,7 +287,6 @@ export const verifyOrStoreBaseline = async (
   const lsResult = getLocalStorageRecord(key);
   const idbRecord = await getIdbRecord(key);
 
-  // Case 1: Plaintext or malformed tampering in localStorage
   if (lsResult.isTamperedRaw) {
     return {
       status: 'TAMPERED',
@@ -254,30 +295,24 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // Case 2: LocalStorage was cleared, but IndexedDB still has the original baseline record
-  // (Evasion attempt: wiping localStorage to fool the detector into saving a new baseline)
   if (!lsResult.record && idbRecord) {
     const expectedSig = await generateSignature(idbRecord.key, idbRecord.hash, idbRecord.timestamp, idbRecord.anchor);
     if (idbRecord.sig === expectedSig) {
-      // Restore verified baseline from secure IndexedDB vault
       setLocalStorageRecord(idbRecord);
       sessionCache.set(key, idbRecord);
 
       if (idbRecord.hash === currentHash) {
         return { status: 'MATCH', storedBaseline: idbRecord.hash, currentHash };
-      } else {
-        return { status: 'MISMATCH', storedBaseline: idbRecord.hash, currentHash };
       }
-    } else {
-      return {
-        status: 'TAMPERED',
-        reason: 'sig_invalid',
-        currentHash
-      };
+      return { status: 'MISMATCH', storedBaseline: idbRecord.hash, currentHash };
     }
+    return {
+      status: 'TAMPERED',
+      reason: 'sig_invalid',
+      currentHash
+    };
   }
 
-  // Case 3: Both stores are empty -> Authentic First Run
   if (!lsResult.record && !idbRecord && !cached) {
     const timestamp = Date.now();
     const signature = await generateSignature(key, currentHash, timestamp, envAnchor);
@@ -301,7 +336,6 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // Choose the authoritative record
   const baselineRecord = lsResult.record || idbRecord || cached;
   if (!baselineRecord) {
     return {
@@ -311,7 +345,6 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // Case 4: Verify Cryptographic Signature
   const expectedSignature = await generateSignature(
     baselineRecord.key,
     baselineRecord.hash,
@@ -328,7 +361,6 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // Case 5: Verify Hardware & Environment Anchor
   if (baselineRecord.anchor !== envAnchor) {
     return {
       status: 'TAMPERED',
@@ -338,7 +370,6 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // Case 6: Cross-check Dual-Store consistency
   if (idbRecord && lsResult.record && idbRecord.hash !== lsResult.record.hash) {
     return {
       status: 'TAMPERED',
@@ -348,24 +379,112 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // Ensure stores are synchronized
   sessionCache.set(key, baselineRecord);
   if (!lsResult.record) setLocalStorageRecord(baselineRecord);
   if (!idbRecord) await setIdbRecord(baselineRecord);
 
-  // Case 7: Legitimate comparison with verified baseline
   if (baselineRecord.hash === currentHash) {
     return {
       status: 'MATCH',
       storedBaseline: baselineRecord.hash,
       currentHash
     };
-  } else {
-    return {
-      status: 'MISMATCH',
-      storedBaseline: baselineRecord.hash,
-      currentHash
-    };
+  }
+  return {
+    status: 'MISMATCH',
+    storedBaseline: baselineRecord.hash,
+    currentHash
+  };
+};
+
+/**
+ * Inspects all stored baselines across localStorage & IndexedDB for Vault UI.
+ */
+export const listSecureBaselines = async (): Promise<BaselineInspectItem[]> => {
+  const envAnchor = await getEnvironmentAnchor();
+  const idbRecords = await getAllIdbRecords();
+  const idbMap = new Map<string, SignedBaselineRecord>();
+  idbRecords.forEach((rec) => {
+    if (rec && rec.key) idbMap.set(rec.key, rec);
+  });
+
+  const allKeys = new Set<string>(idbMap.keys());
+  if (typeof localStorage !== 'undefined') {
+    for (let i = 0; i < localStorage.length; i++) {
+      const fullKey = localStorage.key(i);
+      if (fullKey && fullKey.startsWith(LS_PREFIX)) {
+        allKeys.add(fullKey.slice(LS_PREFIX.length));
+      }
+    }
+  }
+
+  const items: BaselineInspectItem[] = [];
+  for (const key of allKeys) {
+    const lsRes = getLocalStorageRecord(key);
+    const idbRec = idbMap.get(key) || null;
+
+    if (lsRes.isTamperedRaw) {
+      items.push({
+        key,
+        timestamp: idbRec?.timestamp || 0,
+        hashPrefix: (idbRec?.hash || 'tampered').slice(0, 14),
+        sigValid: false,
+        anchorMatches: false,
+        storageSync: 'corrupted',
+        status: 'tampered'
+      });
+      continue;
+    }
+
+    const record = lsRes.record || idbRec;
+    if (!record) continue;
+
+    const expectedSig = await generateSignature(record.key, record.hash, record.timestamp, record.anchor);
+    const sigValid = record.sig === expectedSig;
+    const anchorMatches = record.anchor === envAnchor;
+
+    let storageSync: BaselineInspectItem['storageSync'] = 'synced';
+    if (lsRes.record && idbRec) {
+      storageSync = lsRes.record.hash === idbRec.hash && lsRes.record.sig === idbRec.sig ? 'synced' : 'desync';
+    } else if (lsRes.record && !idbRec) {
+      storageSync = 'ls_only';
+    } else if (!lsRes.record && idbRec) {
+      storageSync = 'idb_only';
+    }
+
+    let status: BaselineInspectItem['status'] = 'valid';
+    if (!sigValid || storageSync === 'desync') {
+      status = 'tampered';
+    } else if (!anchorMatches) {
+      status = 'anchor_mismatch';
+    }
+
+    items.push({
+      key,
+      timestamp: record.timestamp,
+      hashPrefix: record.hash.length > 16 ? `${record.hash.slice(0, 16)}...` : record.hash,
+      sigValid,
+      anchorMatches,
+      storageSync,
+      status
+    });
+  }
+
+  return items.sort((a, b) => a.key.localeCompare(b.key));
+};
+
+/**
+ * Removes a single secure baseline from In-Memory, IndexedDB, and LocalStorage.
+ */
+export const clearSecureBaseline = async (key: string): Promise<void> => {
+  sessionCache.delete(key);
+  await deleteIdbRecord(key);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(getStorageKey(key));
+    } catch {
+      // Ignore
+    }
   }
 };
 
@@ -380,7 +499,14 @@ export const clearAllSecureBaselines = async (): Promise<void> => {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith('browserscope_sec_baseline_') || k.startsWith('browserscope_canvas_baseline_') || k.startsWith('browserscope_webgl_baseline_') || k.startsWith('browserscope_audio_baseline_') || k === 'browserscope_first_media_devices')) {
+      if (
+        k &&
+        (k.startsWith(LS_PREFIX) ||
+          k.startsWith('browserscope_canvas_baseline_') ||
+          k.startsWith('browserscope_webgl_baseline_') ||
+          k.startsWith('browserscope_audio_baseline_') ||
+          k === 'browserscope_first_media_devices')
+      ) {
         keysToRemove.push(k);
       }
     }

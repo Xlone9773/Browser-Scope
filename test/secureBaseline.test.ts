@@ -4,6 +4,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   verifyOrStoreBaseline,
   clearAllSecureBaselines,
+  clearSecureBaseline,
+  listSecureBaselines,
   computeDigest,
   generateSignature,
   getEnvironmentAnchor
@@ -135,5 +137,52 @@ describe('Secure Baseline Anti-Tamper Engine', () => {
     // Next run should be treated as FIRST_RUN
     const res = await verifyOrStoreBaseline('canvas_2d', 'hash_new');
     expect(res.status).toBe('FIRST_RUN');
+  });
+
+  it('lists vault baselines accurately with valid, tampered, and anchor_mismatch statuses', async () => {
+    await verifyOrStoreBaseline('canvas_2d', 'hash_canvas_valid_1234567890');
+    await verifyOrStoreBaseline('audio', 'hash_audio_valid_9876543210');
+
+    // Forge anchor on audio with matching sig -> anchor_mismatch
+    const audioRaw = JSON.parse(localStorage.getItem('browserscope_sec_baseline_audio')!);
+    audioRaw.anchor = 'foreign_anchor_abc';
+    audioRaw.sig = await generateSignature(audioRaw.key, audioRaw.hash, audioRaw.timestamp, audioRaw.anchor);
+    localStorage.setItem('browserscope_sec_baseline_audio', JSON.stringify(audioRaw));
+
+    // Corrupt a webgl entry directly -> tampered
+    localStorage.setItem('browserscope_sec_baseline_webgl', 'not_valid_json');
+
+    const items = await listSecureBaselines();
+    expect(items.length).toBe(3);
+
+    const byKey = new Map(items.map((item) => [item.key, item]));
+    expect(byKey.get('canvas_2d')?.status).toBe('valid');
+    expect(byKey.get('canvas_2d')?.sigValid).toBe(true);
+    expect(byKey.get('canvas_2d')?.anchorMatches).toBe(true);
+
+    expect(byKey.get('audio')?.status).toBe('anchor_mismatch');
+    expect(byKey.get('audio')?.sigValid).toBe(true);
+    expect(byKey.get('audio')?.anchorMatches).toBe(false);
+
+    expect(byKey.get('webgl')?.status).toBe('tampered');
+    expect(byKey.get('webgl')?.storageSync).toBe('corrupted');
+  });
+
+  it('removes only the targeted key on clearSecureBaseline(key)', async () => {
+    await verifyOrStoreBaseline('canvas_2d', 'hash1');
+    await verifyOrStoreBaseline('webgl', 'hash2');
+
+    await clearSecureBaseline('canvas_2d');
+
+    const items = await listSecureBaselines();
+    expect(items.map((i) => i.key)).toEqual(['webgl']);
+    expect(localStorage.getItem('browserscope_sec_baseline_canvas_2d')).toBeNull();
+    expect(localStorage.getItem('browserscope_sec_baseline_webgl')).toBeTruthy();
+
+    // Cleared key should reset to FIRST_RUN while remaining key still matches
+    const resCleared = await verifyOrStoreBaseline('canvas_2d', 'hash1_new');
+    const resKept = await verifyOrStoreBaseline('webgl', 'hash2');
+    expect(resCleared.status).toBe('FIRST_RUN');
+    expect(resKept.status).toBe('MATCH');
   });
 });

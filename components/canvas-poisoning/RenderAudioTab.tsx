@@ -1,10 +1,9 @@
-// src/components/canvas-poisoning/RenderAudioTab.tsx
+// components/canvas-poisoning/RenderAudioTab.tsx
 
-import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { ShieldAlert, RefreshCw, Activity } from 'lucide-react';
-import { Button } from '../ui/Button';
-import { PoisoningTranslations } from './types';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { runRenderAudioDiagnostic } from './diagnostics';
+import { ModuleWorkbench } from './DiagnosticShared';
+import { DiagnosticResult, DiagnosticStatus, PoisoningTranslations } from './types';
 
 interface RenderAudioTabProps {
   t: PoisoningTranslations;
@@ -14,16 +13,16 @@ export const RenderAudioTab: React.FC<RenderAudioTabProps> = React.memo(({ t }) 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const webglRef = useRef<HTMLCanvasElement>(null);
 
-  const [status, setStatus] = useState<'idle' | 'running' | 'poisoned' | 'clean'>(() => {
+  const [status, setStatus] = useState<'idle' | 'running' | DiagnosticStatus>(() => {
     try {
       const val = sessionStorage.getItem('browserscope_poisoning_renderaudio_status');
       if (val === 'running') return 'idle';
-      return (val as 'idle' | 'running' | 'poisoned' | 'clean') || 'idle';
+      return (val as 'idle' | DiagnosticStatus) || 'idle';
     } catch {
       return 'idle';
     }
   });
-  const [progress, setProgress] = useState(() => {
+  const [progress, setProgress] = useState<number>(() => {
     try {
       const val = sessionStorage.getItem('browserscope_poisoning_renderaudio_progress');
       return val ? parseInt(val, 10) : 0;
@@ -39,16 +38,25 @@ export const RenderAudioTab: React.FC<RenderAudioTabProps> = React.memo(({ t }) 
       return [];
     }
   });
+  const [result, setResult] = useState<DiagnosticResult | null>(() => {
+    try {
+      const val = sessionStorage.getItem('browserscope_poisoning_renderaudio_result');
+      return val ? JSON.parse(val) : null;
+    } catch {
+      return null;
+    }
+  });
 
   useEffect(() => {
     try {
       sessionStorage.setItem('browserscope_poisoning_renderaudio_status', status);
       sessionStorage.setItem('browserscope_poisoning_renderaudio_progress', String(progress));
       sessionStorage.setItem('browserscope_poisoning_renderaudio_logs', JSON.stringify(logs));
+      sessionStorage.setItem('browserscope_poisoning_renderaudio_result', result ? JSON.stringify(result) : '');
     } catch (e) {
       console.error(e);
     }
-  }, [status, progress, logs]);
+  }, [status, progress, logs, result]);
 
   const addLog = useCallback((msg: string) => {
     setLogs((prev) => [...prev, msg]);
@@ -58,63 +66,58 @@ export const RenderAudioTab: React.FC<RenderAudioTabProps> = React.memo(({ t }) 
     setStatus('running');
     setProgress(0);
     setLogs([]);
+    setResult(null);
 
-    const result = await runRenderAudioDiagnostic(t, addLog, setProgress, canvasRef.current, webglRef.current);
-    setStatus(result.status);
+    const res = await runRenderAudioDiagnostic(t, addLog, setProgress, canvasRef.current, webglRef.current);
+    setResult(res);
+    setStatus(res.status);
   };
 
-  return (
-    <div className="space-y-4 animate-in fade-in duration-300">
-      <div className="flex items-center gap-3 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-xl border border-slate-100 dark:border-slate-700">
-        <ShieldAlert className="text-indigo-500 shrink-0" size={24} />
-        <div className="text-sm">
-          <h4 className="font-semibold text-slate-800 dark:text-slate-100">{t.desc_title}</h4>
-          <p className="text-slate-500 dark:text-slate-400 text-xs mt-1">
-            {t.desc}
-          </p>
-        </div>
+  const previewStrip = (
+    <div className="flex flex-wrap gap-6 justify-center py-4 px-4 bg-white dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700/80">
+      <div className="space-y-1.5 text-center">
+        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium block">
+          {t.label_2d_canvas || '2D Canvas'}
+        </span>
+        <canvas
+          ref={canvasRef}
+          width={200}
+          height={50}
+          data-testid="poisoning-2d-canvas"
+          className="border border-slate-200 dark:border-slate-600 rounded-md bg-white"
+        />
       </div>
-
-      <div className="flex gap-4 justify-center py-4 bg-slate-100 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-700/50">
-        <div className="space-y-1">
-          <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold block text-center">{t.label_2d_canvas || '2D Canvas'}</span>
-          <canvas ref={canvasRef} width={200} height={50} className="border border-slate-300 dark:border-slate-600 rounded bg-white shadow-sm" />
-        </div>
-        <div className="space-y-1">
-          <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold block text-center">{t.label_webgl || 'WebGL'}</span>
-          <canvas ref={webglRef} width={200} height={50} className="border border-slate-300 dark:border-slate-600 rounded bg-black shadow-sm" />
-        </div>
-      </div>
-
-      <div className="bg-slate-900 rounded-xl p-4 font-mono text-xs text-slate-300 h-48 overflow-y-auto border border-slate-700 shadow-inner">
-        {logs.map((log, i) => (
-          <div key={i} className={`mb-1 ${log.includes('❌') || log.includes('⚠️') ? 'text-rose-400' : log.includes('✅') ? 'text-emerald-400' : ''}`}>
-            {log}
-          </div>
-        ))}
-        {logs.length === 0 ? <span className="text-slate-600">{t.waiting}</span> : null}
-      </div>
-
-      <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">{t.status}:</span>
-          <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${
-            status === 'clean' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' :
-            status === 'poisoned' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400' :
-            status === 'running' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400' :
-            'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400'
-          }`}>
-            {status === 'idle' ? t.status_idle :
-             status === 'running' ? t.status_running :
-             status === 'poisoned' ? t.status_poisoned :
-             t.status_clean}
-          </span>
-        </div>
-        <Button onClick={runTest} disabled={status === 'running'} leftIcon={status === 'running' ? <RefreshCw size={14} className="animate-spin" /> : <Activity size={14} />}>
-          {status === 'running' ? `${t.testing} (${progress}%)` : t.run_test}
-        </Button>
+      <div className="space-y-1.5 text-center">
+        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium block">
+          {t.label_webgl2 || 'WebGL2 / WebGL'}
+        </span>
+        <canvas
+          ref={webglRef}
+          width={200}
+          height={50}
+          data-testid="poisoning-webgl-canvas"
+          className="border border-slate-200 dark:border-slate-600 rounded-md bg-slate-950"
+        />
       </div>
     </div>
+  );
+
+  return (
+    <ModuleWorkbench
+      title={t.desc_title || 'Noise Injection & Pixel Forensics'}
+      description={
+        t.desc ||
+        'Compares Canvas 2D getImageData/toDataURL/toBlob/OffscreenCanvas buffers for LSB noise, renders WebGL2 shaders, and checks OfflineAudio hooks.'
+      }
+      runButtonLabel={t.run_test || 'Run Poisoning Test'}
+      status={status}
+      progress={progress}
+      result={result}
+      logs={logs}
+      onRun={() => void runTest()}
+      t={t}
+      extraPreview={previewStrip}
+    />
   );
 });
 
