@@ -6,6 +6,7 @@ import helmet from "helmet";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { USERSCRIPT_CODE } from "./utils/userscript";
+import { assertSafeOutboundTarget } from "./utils/networkSecurity";
 
 async function startServer() {
   const app = express();
@@ -190,202 +191,222 @@ async function startServer() {
   });
 
   app.post("/api/proxy", apiLimiter, async (req, res) => {
-    const { url, method = "GET", headers = {}, body, useUdp, timeout = 15000 } = req.body;
+    const { url, method = "GET", headers = {}, body, timeout = 15000 } = req.body ?? {};
 
-    if (!url) {
+    if (typeof url !== "string" || !url.trim()) {
       return res.status(400).json({ error: "URL is required" });
     }
 
+    const safeTimeout =
+      typeof timeout === "number" && Number.isFinite(timeout)
+        ? Math.min(Math.max(timeout, 1000), 30000)
+        : 15000;
+    const normalizedMethod =
+      typeof method === "string" && /^[a-zA-Z]+$/.test(method)
+        ? method.toUpperCase()
+        : "GET";
+
+    const targetCheck = await assertSafeOutboundTarget(url);
+    if (!targetCheck.allowed || !targetCheck.url) {
+      return res.status(targetCheck.status).json({ error: targetCheck.error || "Target URL blocked" });
+    }
+
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    const timeoutId = setTimeout(() => controller.abort(), safeTimeout);
 
     try {
-      const proxyHeaders = { ...headers };
-      // Prevent browser forbidden headers issues if forwarded directly
-      delete proxyHeaders['host'];
-      delete proxyHeaders['origin'];
-      delete proxyHeaders['referer'];
+      const proxyHeaders: Record<string, string> = {};
+      if (headers && typeof headers === "object" && !Array.isArray(headers)) {
+        for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
+          if (typeof v === "string") {
+            const lowerKey = k.toLowerCase();
+            if (lowerKey !== "host" && lowerKey !== "origin" && lowerKey !== "referer") {
+              proxyHeaders[k] = v;
+            }
+          }
+        }
+      }
 
       // Extract client's real IP address
-      let clientIp = (req.headers['x-forwarded-for'] as string || req.socket.remoteAddress || '').split(',')[0].trim();
+      let clientIp = ((req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || '').split(',')[0].trim();
       if (clientIp.startsWith('::ffff:')) {
         clientIp = clientIp.substring(7);
       }
       const isLocalIp = !clientIp || clientIp === '::1' || clientIp === '127.0.0.1';
       const targetIpForLookup = isLocalIp ? '' : clientIp;
 
-      // Handle special IP geolocation queries to prevent always returning Server's IP (Taiwan Taipei)
-      if (typeof url === 'string') {
-        const lowerUrl = url.toLowerCase();
+      const parsedUrl = targetCheck.url;
+      const parsedHost = parsedUrl.hostname.toLowerCase();
+      const parsedPath = parsedUrl.pathname.toLowerCase();
 
-        // 1. my.ippure.com/v1/info
-        if (lowerUrl.includes("my.ippure.com/v1/info") || lowerUrl.includes("my.ippure.com")) {
-          try {
-            const geoResponse = await fetch(`https://ipwho.is/${targetIpForLookup}`, { signal: controller.signal });
-            const geoData = await geoResponse.json();
-            if (geoData && geoData.success) {
-              const ippureResult = {
-                ip: geoData.ip,
-                asn: geoData.connection?.asn || null,
-                asOrganization: geoData.connection?.org || geoData.connection?.isp || "",
-                country: geoData.country || "",
-                countryCode: geoData.country_code || "",
-                region: geoData.region || "",
-                regionCode: geoData.region_code || "",
-                city: geoData.city || "",
-                timezone: geoData.timezone?.id || "",
-                longitude: String(geoData.longitude || ""),
-                latitude: String(geoData.latitude || ""),
-                userAgent: req.headers['user-agent'] || ""
-              };
-              clearTimeout(timeoutId);
-              return res.json({
-                status: 200,
-                data: JSON.stringify(ippureResult)
-              });
-            }
-          } catch (err: unknown) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            console.error("Special ippure proxy mapping failed:", errMsg);
-          }
-        }
-
-        // 2. ipwho.is
-        if (lowerUrl === "https://ipwho.is/" || lowerUrl === "https://ipwho.is") {
-          try {
-            const geoResponse = await fetch(`https://ipwho.is/${targetIpForLookup}`, { signal: controller.signal });
-            const geoData = await geoResponse.json();
+      // Handle special IP geolocation queries using exact hostname matching
+      // 1. my.ippure.com/v1/info
+      if (parsedHost === "my.ippure.com") {
+        try {
+          const geoResponse = await fetch(`https://ipwho.is/${targetIpForLookup}`, { signal: controller.signal });
+          const geoData = await geoResponse.json();
+          if (geoData && geoData.success) {
+            const ippureResult = {
+              ip: geoData.ip,
+              asn: geoData.connection?.asn || null,
+              asOrganization: geoData.connection?.org || geoData.connection?.isp || "",
+              country: geoData.country || "",
+              countryCode: geoData.country_code || "",
+              region: geoData.region || "",
+              regionCode: geoData.region_code || "",
+              city: geoData.city || "",
+              timezone: geoData.timezone?.id || "",
+              longitude: String(geoData.longitude || ""),
+              latitude: String(geoData.latitude || ""),
+              userAgent: req.headers['user-agent'] || ""
+            };
             clearTimeout(timeoutId);
             return res.json({
               status: 200,
-              data: JSON.stringify(geoData)
+              data: JSON.stringify(ippureResult)
             });
-          } catch (err: unknown) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            console.error("Special ipwho.is proxy mapping failed:", errMsg);
           }
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error("Special ippure proxy mapping failed:", errMsg);
         }
+      }
 
-        // 3. ipapi.co/json
-        if (lowerUrl.includes("ipapi.co/json") || lowerUrl.includes("ipapi.co/json/")) {
-          try {
-            const urlWithIp = targetIpForLookup ? `https://ipapi.co/${targetIpForLookup}/json/` : `https://ipapi.co/json/`;
-            const geoResponse = await fetch(urlWithIp, { signal: controller.signal });
-            const geoData = await geoResponse.json();
-            clearTimeout(timeoutId);
-            return res.json({
-              status: 200,
-              data: JSON.stringify(geoData)
-            });
-          } catch (err: unknown) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            console.error("Special ipapi.co proxy mapping failed:", errMsg);
-          }
-        }
-
-        // 4. api.ipify.org
-        if (lowerUrl.includes("api.ipify.org")) {
-          // No outbound request needed! We already have the client's IP!
+      // 2. ipwho.is
+      if (parsedHost === "ipwho.is" && (parsedPath === "/" || parsedPath === "")) {
+        try {
+          const geoResponse = await fetch(`https://ipwho.is/${targetIpForLookup}`, { signal: controller.signal });
+          const geoData = await geoResponse.json();
           clearTimeout(timeoutId);
-          const ipAddress = isLocalIp ? "127.0.0.1" : clientIp;
-          const resultData = lowerUrl.includes("format=json") ? JSON.stringify({ ip: ipAddress }) : ipAddress;
           return res.json({
             status: 200,
-            data: resultData
+            data: JSON.stringify(geoData)
           });
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error("Special ipwho.is proxy mapping failed:", errMsg);
         }
+      }
 
-        // 5. cloudflare trace
-        if (lowerUrl.includes("cloudflare.com/cdn-cgi/trace")) {
+      // 3. ipapi.co/json
+      if (parsedHost === "ipapi.co" && parsedPath.startsWith("/json")) {
+        try {
+          const urlWithIp = targetIpForLookup ? `https://ipapi.co/${targetIpForLookup}/json/` : `https://ipapi.co/json/`;
+          const geoResponse = await fetch(urlWithIp, { signal: controller.signal });
+          const geoData = await geoResponse.json();
+          clearTimeout(timeoutId);
+          return res.json({
+            status: 200,
+            data: JSON.stringify(geoData)
+          });
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error("Special ipapi.co proxy mapping failed:", errMsg);
+        }
+      }
+
+      // 4. api.ipify.org
+      if (parsedHost === "api.ipify.org") {
+        clearTimeout(timeoutId);
+        const ipAddress = isLocalIp ? "127.0.0.1" : clientIp;
+        const resultData = parsedUrl.searchParams.get("format") === "json" ? JSON.stringify({ ip: ipAddress }) : ipAddress;
+        return res.json({
+          status: 200,
+          data: resultData
+        });
+      }
+
+      // 5. cloudflare trace
+      if ((parsedHost === "www.cloudflare.com" || parsedHost === "cloudflare.com") && parsedPath === "/cdn-cgi/trace") {
+        try {
+          const traceResponse = await fetch(parsedUrl.toString(), { signal: controller.signal, redirect: "manual" });
+          const traceText = await traceResponse.text();
+          const lines = traceText.split('\n');
+          const ipAddress = isLocalIp ? "127.0.0.1" : clientIp;
+
+          let clientLoc = "XX";
           try {
-            // Fetch cloudflare trace
-            const traceResponse = await fetch(url, { signal: controller.signal });
-            const traceText = await traceResponse.text();
+            const geoResponse = await fetch(`https://ipwho.is/${targetIpForLookup}`, { signal: controller.signal });
+            const geoData = await geoResponse.json();
+            if (geoData && geoData.success && geoData.country_code) {
+              clientLoc = geoData.country_code;
+            }
+          } catch { /* ignore */ }
 
-            // Replace the IP with the real client IP, and LOC with country code from ipwhois
-            const lines = traceText.split('\n');
-            const ipAddress = isLocalIp ? "127.0.0.1" : clientIp;
+          const mappedLines = lines.map(line => {
+            if (line.startsWith('ip=')) return `ip=${ipAddress}`;
+            if (line.startsWith('loc=')) return `loc=${clientLoc}`;
+            return line;
+          });
 
-            let clientLoc = "XX";
-            try {
-              const geoResponse = await fetch(`https://ipwho.is/${targetIpForLookup}`, { signal: controller.signal });
-              const geoData = await geoResponse.json();
-              if (geoData && geoData.success && geoData.country_code) {
-                clientLoc = geoData.country_code;
-              }
-            } catch { /* ignore */ }
-
-            const mappedLines = lines.map(line => {
-              if (line.startsWith('ip=')) {
-                return `ip=${ipAddress}`;
-              }
-              if (line.startsWith('loc=')) {
-                return `loc=${clientLoc}`;
-              }
-              return line;
-            });
-
-            clearTimeout(timeoutId);
-            return res.json({
-              status: 200,
-              data: mappedLines.join('\n')
-            });
-          } catch (err: unknown) {
-            const errMsg = err instanceof Error ? err.message : String(err);
-            console.error("Special cloudflare trace proxy mapping failed:", errMsg);
-          }
+          clearTimeout(timeoutId);
+          return res.json({
+            status: 200,
+            data: mappedLines.join('\n')
+          });
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error("Special cloudflare trace proxy mapping failed:", errMsg);
         }
       }
 
-      if (useUdp) {
-         try {
-           const parsedUrl = new URL(url);
-           const hostname = parsedUrl.hostname;
+      // Safe outbound HTTP(S) proxy fetch with manual redirect verification
+      let currentUrl = parsedUrl.toString();
+      let response: Response | null = null;
+      let redirected = false;
+      const maxRedirects = 3;
 
-           const client = dgram.createSocket('udp4');
-           client.on('error', () => {
-               try { client.close(); } catch { /* ignore */ }
-           });
-           client.send(Buffer.from('PING'), 80, hostname, (_err) => {
-               try { client.close(); } catch { /* ignore */ }
-           });
+      for (let hop = 0; hop <= maxRedirects; hop++) {
+        const fetchBody =
+          ["GET", "HEAD"].includes(normalizedMethod) || hop > 0
+            ? undefined
+            : typeof body === "string"
+              ? body
+              : body !== undefined
+                ? JSON.stringify(body)
+                : undefined;
 
-           const response = await fetch(url, {
-              method,
-              headers: proxyHeaders,
-              body: ["GET", "HEAD"].includes(method.toUpperCase()) ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-              signal: controller.signal
-           });
+        response = await fetch(currentUrl, {
+          method: hop > 0 ? "GET" : normalizedMethod,
+          headers: proxyHeaders,
+          body: fetchBody,
+          redirect: "manual",
+          signal: controller.signal
+        });
 
-           const data = await response.text();
-           clearTimeout(timeoutId);
-           return res.json({
-             status: response.status,
-             data: data,
-             udpPingSent: true,
-             message: "UDP packet sent. Data fetched completely bypassing CORS."
-           });
-         } catch (e: unknown) {
-           clearTimeout(timeoutId);
-           const errMsg = e instanceof Error ? e.message : "UDP proxy failed";
-           return res.status(500).json({ error: errMsg });
-         }
+        const isRedirect = response.status >= 300 && response.status < 400;
+        const location = response.headers.get("location");
+        if (isRedirect && location) {
+          if (hop === maxRedirects) {
+            clearTimeout(timeoutId);
+            return res.status(502).json({ error: "Too many redirects" });
+          }
+          const nextUrl = new URL(location, currentUrl).toString();
+          const redirectCheck = await assertSafeOutboundTarget(nextUrl);
+          if (!redirectCheck.allowed || !redirectCheck.url) {
+            clearTimeout(timeoutId);
+            return res.status(redirectCheck.status).json({ error: redirectCheck.error || "Redirect target blocked" });
+          }
+          currentUrl = redirectCheck.url.toString();
+          redirected = true;
+          continue;
+        }
+        break;
       }
 
-      // Standard CORS-bypassing proxy logic
-      const response = await fetch(url, {
-          method,
-          headers: proxyHeaders,
-          body: ["GET", "HEAD"].includes(method.toUpperCase()) ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-          signal: controller.signal
-      });
+      if (!response) {
+        clearTimeout(timeoutId);
+        return res.status(502).json({ error: "No response received from upstream." });
+      }
 
-      const text = await response.text();
+      const text = normalizedMethod === "HEAD" ? "" : await response.text();
       clearTimeout(timeoutId);
 
       res.json({
-         status: response.status,
-         data: text
+        status: response.status,
+        data: text,
+        redirected,
+        finalUrl: currentUrl
       });
     } catch (e: unknown) {
       clearTimeout(timeoutId);

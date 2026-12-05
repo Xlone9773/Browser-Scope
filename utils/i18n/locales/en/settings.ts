@@ -233,6 +233,41 @@ export const settings = {
         }
     },
     network: {
+        toolbar: {
+            runAll: "Run Full Diagnostics",
+            runningAll: "Scanning...",
+            exportJson: "Export JSON",
+            exportText: "Copy Text Report",
+            copiedReport: "Report Copied",
+            clientDirectNote: "DNS & IPv6 always probe directly from browser",
+            proxyFallbackActive: "Proxy relay enabled for IPv4 & connectivity"
+        },
+        origin: {
+            direct: "Browser Direct",
+            userscript: "Userscript Bypass",
+            proxy: "Server Proxy",
+            blocked: "Policy Blocked",
+            clientOnly: "Client Direct Only"
+        },
+        privacySummary: {
+            title: "Privacy Consistency Cross-Check",
+            idle: "Run diagnostics to cross-check Exit IP, WebRTC, and DNS alignment.",
+            aligned: "Aligned · No WebRTC or DNS leaks detected",
+            leak_warning: "Potential Leak or Mismatch Detected",
+            partial: "Partially Verified · Complete remaining checks for full alignment",
+            findings: {
+                webrtc_ip_mismatch: "WebRTC exposed a different public IP than your exit IP",
+                webrtc_vs_proxy_exit: "IPv4 came via Server Proxy while WebRTC exposed browser public IP",
+                webrtc_ip_aligned: "WebRTC public IP matches detected exit IP",
+                webrtc_mdns_protected: "WebRTC local address is obfuscated via mDNS (.local)",
+                webrtc_lan_exposed: "WebRTC exposed private LAN IP (no public leak detected)",
+                webrtc_blocked_or_empty: "No WebRTC ICE candidates leaked",
+                dns_proxied_unreliable: "DNS lookup used proxy relay and may reflect server resolver",
+                dns_geo_mismatch: "DNS resolver region differs from exit IP country",
+                dns_geo_aligned: "DNS resolver region matches exit IP country",
+                dns_blocked_or_failed: "DNS resolver unreachable or blocked by browser privacy rules"
+            }
+        },
         ip: {
             title: "IP Configuration",
             ipv4: "IPv4",
@@ -243,7 +278,12 @@ export const settings = {
             check_v6: "Check IPv6",
             success_v6: "IPv6 Supported",
             fail_v6: "IPv6 Unsupported",
+            pending_v4: "Click Fetch Info or Run Full Diagnostics to inspect exit IPv4...",
+            pending_v6: "IPv6 status pending detection...",
+            copy_ipv4_aria: "Copy IPv4 address",
+            copy_ipv6_aria: "Copy IPv6 address",
             detail_location: "Location",
+            detail_isp: "ISP",
             detail_asn: "ASN",
             detail_timezone: "Timezone",
             detail_zip: "Postal Code",
@@ -258,33 +298,62 @@ export const settings = {
             title: "Advanced Diagnostics",
             webrtc: {
                 title: "WebRTC Leak Detect",
-                desc: "Attempt to gather real LAN/WAN IPs via STUN servers.",
+                desc: "Gather real LAN/WAN ICE candidates across redundant STUN servers.",
                 btn: "Start Scan",
-                columns: { type: "Type", ip: "IP Address", proto: "Proto", port: "Port" }
+                emptyScanned: "No ICE candidates exposed (WebRTC blocked or disabled).",
+                stunMeta: "Cloudflare & Google STUN · Auto-converge",
+                columns: { type: "Type", ip: "IP Address", proto: "Proto", port: "Port", category: "Scope" },
+                categories: {
+                    mdns: "mDNS",
+                    private_lan: "Private LAN",
+                    public_v4: "Public IPv4",
+                    public_v6: "Public IPv6",
+                    relay: "Relay",
+                    unknown: "Unknown"
+                }
             },
             dns: {
                 title: "DNS Leak Detect",
-                desc: "Attempt to identify your current DNS resolver.",
+                desc: "Directly identify your browser DNS resolver without server proxy.",
                 btn: "Check DNS",
                 label_ip: "DNS Server IP",
-                label_geo: "DNS Location"
+                label_geo: "DNS Location",
+                error: "Failed to detect client DNS resolver (blocked by AdBlock, CORS, or network)."
             },
             proto: {
                 title: "Protocol Support",
                 desc: "Check browser support for HTTP/2 and HTTP/3 (QUIC).",
                 btn: "Check Protocols",
-                h2: "HTTP/2 Support",
-                h3: "HTTP/3 Support"
+                h2: "HTTP/2",
+                h3: "HTTP/3",
+                status: {
+                    supported: "Supported",
+                    unverified_timing: "Unverified (Timing-Allow-Origin restricted)",
+                    unsupported: "Unsupported",
+                    error: "Probe Failed"
+                }
             }
         },
         connectivity: {
             title: "Connectivity Test",
-            placeholder: "Enter URL (e.g., google.com)",
-            btn: "Test"
+            placeholder: "Enter URL (e.g., example.com)",
+            btn: "Test",
+            label_status: "Status",
+            label_code: "HTTP Code",
+            label_latency: "Latency",
+            label_origin: "Transport",
+            statuses: {
+                success: "Reachable",
+                opaque: "Reachable (Opaque No-CORS)",
+                error: "Failed",
+                blocked: "Blocked by Security Policy"
+            }
         },
         cdn: {
             title: "CDN Status",
-            check_all: "Check All"
+            check_all: "Check All",
+            idle: "Idle",
+            error: "Failed"
         }
     },
     display: {

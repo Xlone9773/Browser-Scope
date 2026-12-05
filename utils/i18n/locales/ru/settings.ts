@@ -233,6 +233,41 @@ export const settings = {
         }
     },
     network: {
+        toolbar: {
+            runAll: "Полная диагностика",
+            runningAll: "Сканирование...",
+            exportJson: "Экспорт JSON",
+            exportText: "Копировать отчёт",
+            copiedReport: "Отчёт скопирован",
+            clientDirectNote: "DNS и IPv6 всегда проверяются напрямую из браузера",
+            proxyFallbackActive: "Для IPv4 и теста соединения включён серверный прокси"
+        },
+        origin: {
+            direct: "Прямое соединение",
+            userscript: "Скрипт-обход CORS",
+            proxy: "Серверный прокси",
+            blocked: "Заблокировано политикой",
+            clientOnly: "Только клиентское соединение"
+        },
+        privacySummary: {
+            title: "Перекрёстная проверка приватности",
+            idle: "Запустите диагностику для сверки выходного IP, WebRTC и DNS.",
+            aligned: "Совпадает · Утечек WebRTC и DNS не обнаружено",
+            leak_warning: "Обнаружена возможная утечка или несовпадение",
+            partial: "Проверено частично · Выполните остальные тесты для полной оценки",
+            findings: {
+                webrtc_ip_mismatch: "WebRTC раскрыл публичный IP, отличный от выходного IP",
+                webrtc_vs_proxy_exit: "IPv4 получен через прокси, тогда как WebRTC раскрыл публичный IP браузера",
+                webrtc_ip_aligned: "Публичный IP WebRTC совпадает с выходным IP",
+                webrtc_mdns_protected: "Локальный адрес WebRTC скрыт через mDNS (.local)",
+                webrtc_lan_exposed: "WebRTC раскрыл приватный адрес LAN (публичной утечки нет)",
+                webrtc_blocked_or_empty: "Кандидаты WebRTC ICE не обнаружены",
+                dns_proxied_unreliable: "Запрос DNS прошёл через прокси и может отражать DNS сервера",
+                dns_geo_mismatch: "Регион DNS-резолвера не совпадает со страной выходного IP",
+                dns_geo_aligned: "Регион DNS-резолвера соответствует выходному IP",
+                dns_blocked_or_failed: "DNS-резолвер недоступен или заблокирован защитой браузера"
+            }
+        },
         ip: {
             title: "IP Информация",
             ipv4: "IPv4",
@@ -243,7 +278,12 @@ export const settings = {
             check_v6: "Проверить IPv6",
             success_v6: "IPv6 Поддерживается",
             fail_v6: "IPv6 Не поддерживается",
+            pending_v4: "Нажмите «Получить IP» или «Полная диагностика» для проверки IPv4...",
+            pending_v6: "Ожидание проверки IPv6...",
+            copy_ipv4_aria: "Копировать IPv4 адрес",
+            copy_ipv6_aria: "Копировать IPv6 адрес",
             detail_location: "Локация",
+            detail_isp: "Провайдер",
             detail_asn: "ASN",
             detail_timezone: "Часовой пояс",
             detail_zip: "Индекс",
@@ -258,33 +298,62 @@ export const settings = {
             title: "Расширенная диагностика",
             webrtc: {
                 title: "Детектор утечек WebRTC",
-                desc: "Попытка получить реальный IP локальной сети или WAN через STUN серверы.",
+                desc: "Сбор реальных LAN/WAN ICE-кандидатов через несколько серверов STUN.",
                 btn: "Начать сканирование",
-                columns: { type: "Тип", ip: "IP Адрес", proto: "Протокол", port: "Порт" }
+                emptyScanned: "ICE-кандидаты не раскрыты (WebRTC отключён или заблокирован).",
+                stunMeta: "Cloudflare и Google STUN · Автозавершение",
+                columns: { type: "Тип", ip: "IP Адрес", proto: "Протокол", port: "Порт", category: "Область" },
+                categories: {
+                    mdns: "mDNS",
+                    private_lan: "Локальная сеть",
+                    public_v4: "Публичный IPv4",
+                    public_v6: "Публичный IPv6",
+                    relay: "Ретранслятор",
+                    unknown: "Неизвестно"
+                }
             },
             dns: {
                 title: "Детектор утечек DNS",
-                desc: "Попытка определить ваш текущий DNS сервер.",
+                desc: "Прямое определение DNS-резолвера браузера без серверного прокси.",
                 btn: "Проверить DNS",
                 label_ip: "IP DNS сервера",
-                label_geo: "Геолокация DNS"
+                label_geo: "Геолокация DNS",
+                error: "Не удалось определить DNS-резолвер (заблокировано блокировщиком рекламы или CORS)."
             },
             proto: {
                 title: "Поддержка протоколов",
                 desc: "Проверка поддержки браузером HTTP/2 и HTTP/3 (QUIC).",
                 btn: "Проверить протоколы",
-                h2: "Поддержка HTTP/2",
-                h3: "Поддержка HTTP/3"
+                h2: "HTTP/2",
+                h3: "HTTP/3",
+                status: {
+                    supported: "Поддерживается",
+                    unverified_timing: "Не подтверждено (ограничение Timing-Allow-Origin)",
+                    unsupported: "Не поддерживается",
+                    error: "Ошибка проверки"
+                }
             }
         },
         connectivity: {
             title: "Тест соединения",
-            placeholder: "Введите URL (например, google.com)",
-            btn: "Тест"
+            placeholder: "Введите URL (например, example.com)",
+            btn: "Тест",
+            label_status: "Статус",
+            label_code: "HTTP Код",
+            label_latency: "Задержка",
+            label_origin: "Канал",
+            statuses: {
+                success: "Доступен",
+                opaque: "Доступен (No-CORS opaque)",
+                error: "Ошибка",
+                blocked: "Заблокировано политикой безопасности"
+            }
         },
         cdn: {
             title: "Статус CDN",
-            check_all: "Проверить все"
+            check_all: "Проверить все",
+            idle: "Ожидание",
+            error: "Ошибка"
         }
     },
     display: {

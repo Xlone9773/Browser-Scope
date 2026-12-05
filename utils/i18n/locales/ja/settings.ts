@@ -233,6 +233,41 @@ export const settings = {
         }
     },
     network: {
+        toolbar: {
+            runAll: "一括診断を実行",
+            runningAll: "診断中...",
+            exportJson: "JSONを出力",
+            exportText: "テキスト報告をコピー",
+            copiedReport: "コピー完了",
+            clientDirectNote: "DNS と IPv6 は常にブラウザから直接プローブされます",
+            proxyFallbackActive: "IPv4 と接続テストでプロキシ中継が有効です"
+        },
+        origin: {
+            direct: "ブラウザ直結",
+            userscript: "ユーザースクリプト経由",
+            proxy: "サーバープロキシ",
+            blocked: "ポリシーにより遮断",
+            clientOnly: "クライアント直結のみ"
+        },
+        privacySummary: {
+            title: "プライバシー整合性クロスチェック",
+            idle: "診断を実行して出口IP、WebRTC、DNSの整合性を確認してください。",
+            aligned: "整合性正常 · WebRTC / DNS リークは未検出",
+            leak_warning: "リークまたは地域の不一致を検出",
+            partial: "一部確認済み · 全項目を実行して完全検証してください",
+            findings: {
+                webrtc_ip_mismatch: "WebRTC が現在の出口IPと異なるグローバルIPを公開しています",
+                webrtc_vs_proxy_exit: "IPv4 はプロキシ経由ですが、WebRTC がブラウザの実IPを公開しています",
+                webrtc_ip_aligned: "WebRTC のグローバルIPは出口IPと一致しています",
+                webrtc_mdns_protected: "WebRTC ローカルアドレスは mDNS (.local) で匿名化されています",
+                webrtc_lan_exposed: "WebRTC がプライベートLAN IPを公開しています（グローバルIPリークなし）",
+                webrtc_blocked_or_empty: "WebRTC ICE 候補のリークはありません",
+                dns_proxied_unreliable: "DNS 検出がプロキシ経由のためサーバー側リゾルバを示す可能性があります",
+                dns_geo_mismatch: "DNS リゾルバの地域が出口IPの国・地域と一致しません",
+                dns_geo_aligned: "DNS リゾルバの地域は出口IPと一致しています",
+                dns_blocked_or_failed: "DNS リゾルバに到達できないかブラウザの保護機能により遮断されました"
+            }
+        },
         ip: {
             title: "IP 情報",
             ipv4: "IPv4",
@@ -243,7 +278,12 @@ export const settings = {
             check_v6: "IPv6を確認",
             success_v6: "IPv6 対応",
             fail_v6: "IPv6 非対応",
+            pending_v4: "「IPを取得」または「一括診断を実行」で出口 IPv4 を確認できます...",
+            pending_v6: "IPv6 ステータス検出待ち...",
+            copy_ipv4_aria: "IPv4 アドレスをコピー",
+            copy_ipv6_aria: "IPv6 アドレスをコピー",
             detail_location: "位置情報",
+            detail_isp: "ISP",
             detail_asn: "ASN",
             detail_timezone: "タイムゾーン",
             detail_zip: "郵便番号",
@@ -258,33 +298,62 @@ export const settings = {
             title: "高度なネットワーク診断",
             webrtc: {
                 title: "WebRTC リーク検出",
-                desc: "STUNサーバーを通じて実際のLANまたはWAN IPの取得を試みます。",
+                desc: "冗長STUNサーバーを通じて実際のLAN/WAN ICE候補を収集します。",
                 btn: "検出開始",
-                columns: { type: "タイプ", ip: "IPアドレス", proto: "プロトコル", port: "ポート" }
+                emptyScanned: "ICE 候補が公開されていません（WebRTC 無効または遮断）。",
+                stunMeta: "Cloudflare & Google STUN · 自動収束",
+                columns: { type: "タイプ", ip: "IPアドレス", proto: "プロトコル", port: "ポート", category: "範囲" },
+                categories: {
+                    mdns: "mDNS",
+                    private_lan: "プライベートLAN",
+                    public_v4: "グローバルIPv4",
+                    public_v6: "グローバルIPv6",
+                    relay: "リレー",
+                    unknown: "不明"
+                }
             },
             dns: {
                 title: "DNS リーク検出",
-                desc: "現在使用しているDNSリゾルバサーバーの検出を試みます。",
+                desc: "サーバープロキシを使わず、ブラウザのDNSリゾルバを直接検出します。",
                 btn: "DNSを検出",
                 label_ip: "DNSサーバー IP",
-                label_geo: "DNS 地理位置"
+                label_geo: "DNS 地理位置",
+                error: "クライアント DNS リゾルバの検出に失敗しました（広告ブロッカーやCORSにより遮断）。"
             },
             proto: {
                 title: "プロトコルサポート",
                 desc: "HTTP/2 および HTTP/3 (QUIC) のサポート状況を検出します。",
                 btn: "プロトコルを確認",
-                h2: "HTTP/2 サポート",
-                h3: "HTTP/3 サポート"
+                h2: "HTTP/2",
+                h3: "HTTP/3",
+                status: {
+                    supported: "対応",
+                    unverified_timing: "未検証 (Timing-Allow-Origin 制限)",
+                    unsupported: "非対応",
+                    error: "検出失敗"
+                }
             }
         },
         connectivity: {
             title: "接続テスト",
-            placeholder: "URLを入力 (例: google.com)",
-            btn: "テスト"
+            placeholder: "URLを入力 (例: example.com)",
+            btn: "テスト",
+            label_status: "状態",
+            label_code: "HTTP コード",
+            label_latency: "遅延",
+            label_origin: "経路",
+            statuses: {
+                success: "接続成功",
+                opaque: "到達可能 (No-CORS 不透明応答)",
+                error: "接続失敗",
+                blocked: "セキュリティポリシーにより遮断"
+            }
         },
         cdn: {
             title: "CDN ステータス",
-            check_all: "すべて確認"
+            check_all: "すべて確認",
+            idle: "待機中",
+            error: "失敗"
         }
     },
     display: {

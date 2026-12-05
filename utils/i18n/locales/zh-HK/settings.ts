@@ -234,6 +234,41 @@ export const settings = {
         }
     },
     network: {
+        toolbar: {
+            runAll: "一鍵全面診斷",
+            runningAll: "正在診斷...",
+            exportJson: "匯出 JSON",
+            exportText: "複製文字報告",
+            copiedReport: "已複製報告",
+            clientDirectNote: "DNS 與 IPv6 始終只從瀏覽器直連探測",
+            proxyFallbackActive: "已為 IPv4 與連通性啟用伺服器代理備援"
+        },
+        origin: {
+            direct: "瀏覽器直連",
+            userscript: "油猴腳本繞過",
+            proxy: "伺服器代理",
+            blocked: "安全策略攔截",
+            clientOnly: "只限用戶端直連"
+        },
+        privacySummary: {
+            title: "私隱一致性交叉比對",
+            idle: "執行診斷以自動交叉比對出口 IP、WebRTC 與 DNS 歸屬是否一致。",
+            aligned: "一致性良好 · 未發現 WebRTC 或 DNS 洩漏",
+            leak_warning: "偵測到潛在洩漏或區域不一致",
+            partial: "部分完成 · 補全其餘檢測項後可生成完整比對結論",
+            findings: {
+                webrtc_ip_mismatch: "WebRTC 暴露了與目前出口 IP 不同的公網 IP",
+                webrtc_vs_proxy_exit: "IPv4 經由伺服器代理取得，而 WebRTC 暴露了瀏覽器真實公網 IP",
+                webrtc_ip_aligned: "WebRTC 公網候選 IP 與出口 IP 一致",
+                webrtc_mdns_protected: "WebRTC 本機位址已透過 mDNS (.local) 混淆保護",
+                webrtc_lan_exposed: "WebRTC 暴露了區域網絡私有 IP（未發現公網 IP 洩漏）",
+                webrtc_blocked_or_empty: "未偵測到任何 WebRTC ICE 候選位址洩漏",
+                dns_proxied_unreliable: "DNS 探測經由伺服器代理，結果可能反映伺服器解析器",
+                dns_geo_mismatch: "DNS 解析器所屬國家/地區與出口 IP 不一致",
+                dns_geo_aligned: "DNS 解析器所屬區域與出口 IP 一致",
+                dns_blocked_or_failed: "DNS 解析器無法連線或遭瀏覽器私隱規則阻擋"
+            }
+        },
         ip: {
             title: "IP 配置資訊",
             ipv4: "IPv4",
@@ -244,7 +279,12 @@ export const settings = {
             check_v6: "檢測 IPv6",
             success_v6: "支援 IPv6",
             fail_v6: "不支援 IPv6",
+            pending_v4: "點擊「查詢 IP」或「一鍵全面診斷」以檢測出口 IPv4 詳情...",
+            pending_v6: "等待檢測本機 IPv6 狀態...",
+            copy_ipv4_aria: "複製 IPv4 位址",
+            copy_ipv6_aria: "複製 IPv6 位址",
             detail_location: "地理位置",
+            detail_isp: "網絡商",
             detail_asn: "自治系統",
             detail_timezone: "時區",
             detail_zip: "郵遞區號",
@@ -259,33 +299,62 @@ export const settings = {
             title: "進階網絡診斷",
             webrtc: {
                 title: "WebRTC 洩漏檢測",
-                desc: "通過 STUN 伺服器嘗試獲取真實的區域網絡或公網 IP。",
+                desc: "透過多組冗餘 STUN 伺服器探測真實的區域網絡或公網 ICE 候選位址。",
                 btn: "開始檢測",
-                columns: { type: "類型", ip: "IP 位址", proto: "協定", port: "連接埠" }
+                emptyScanned: "未暴露任何 ICE 候選位址（WebRTC 已被停用或封鎖）。",
+                stunMeta: "Cloudflare & Google STUN · 收集完成自動收斂",
+                columns: { type: "類型", ip: "IP 位址", proto: "協定", port: "連接埠", category: "範圍" },
+                categories: {
+                    mdns: "mDNS 混淆",
+                    private_lan: "私有內網",
+                    public_v4: "公網 IPv4",
+                    public_v6: "公網 IPv6",
+                    relay: "中繼",
+                    unknown: "未知"
+                }
             },
             dns: {
                 title: "DNS 洩漏檢測",
-                desc: "嘗試檢測您目前使用的 DNS 解析伺服器。",
+                desc: "強制於瀏覽器本機直連識別 DNS 解析器，絕不經過伺服器代理。",
                 btn: "檢測 DNS",
                 label_ip: "DNS 伺服器 IP",
-                label_geo: "DNS 地理位置"
+                label_geo: "DNS 地理位置",
+                error: "無法檢測用戶端 DNS 解析器（可能遭廣告攔截器、CORS 或網絡策略阻擋）。"
             },
             proto: {
                 title: "協定支援",
                 desc: "檢測瀏覽器對 HTTP/2 和 HTTP/3 (QUIC) 的支援情況。",
                 btn: "檢查協定",
-                h2: "HTTP/2 支援",
-                h3: "HTTP/3 支援"
+                h2: "HTTP/2",
+                h3: "HTTP/3",
+                status: {
+                    supported: "已支援",
+                    unverified_timing: "無法核驗（Timing-Allow-Origin 受限）",
+                    unsupported: "不支援",
+                    error: "探測失敗"
+                }
             }
         },
         connectivity: {
             title: "連通性測試",
-            placeholder: "輸入網址 (例如 google.com)",
-            btn: "測試"
+            placeholder: "輸入網址 (例如 example.com)",
+            btn: "測試",
+            label_status: "狀態",
+            label_code: "HTTP 狀態碼",
+            label_latency: "延遲",
+            label_origin: "探測鏈路",
+            statuses: {
+                success: "連線正常",
+                opaque: "可連線（No-CORS 不透明回應）",
+                error: "連線失敗",
+                blocked: "已被安全策略攔截"
+            }
         },
         cdn: {
             title: "CDN 狀態",
-            check_all: "檢查全部"
+            check_all: "檢查全部",
+            idle: "待檢測",
+            error: "失敗"
         }
     },
     display: {
