@@ -25,7 +25,7 @@ export interface BaselineVerificationResult {
   currentHash: string;
 }
 
-const SEC_VERSION = 3;
+const SEC_VERSION = 4;
 const IDB_NAME = 'browserscope_sec_vault';
 const IDB_VERSION = 2;
 const IDB_STORE = 'secure_baselines';
@@ -67,14 +67,18 @@ const hexToUint8Array = (hex: string): Uint8Array<ArrayBuffer> | null => {
   return out;
 };
 
+const isValidScope = (scope: unknown): scope is BaselineScope =>
+  scope === 'persistent' || scope === 'session';
+
 const canonicalIntegrityPayload = (
   v: number,
   alg: IntegrityAlgorithm,
+  scope: BaselineScope,
   key: string,
   hash: string,
   timestamp: number,
   anchor: string
-): string => JSON.stringify([v, alg, key, hash, timestamp, anchor]);
+): string => JSON.stringify([v, alg, scope, key, hash, timestamp, anchor]);
 
 /**
  * SHA-256 Digest using Web Crypto API with deterministic fallback
@@ -315,12 +319,14 @@ export const generateSignature = async (
   hash: string,
   timestamp: number,
   anchor: string,
-  options?: { v?: number; alg?: IntegrityAlgorithm }
+  options?: { v?: number; alg?: IntegrityAlgorithm; scope?: BaselineScope }
 ): Promise<string> => {
   const ctx = await getSigningContext();
   const version = options?.v ?? SEC_VERSION;
   const alg = options?.alg ?? ctx.alg;
-  const payload = canonicalIntegrityPayload(version, alg, key, hash, timestamp, anchor);
+  const scope: BaselineScope =
+    options?.scope ?? (ctx.mode === 'webcrypto-session' ? 'session' : 'persistent');
+  const payload = canonicalIntegrityPayload(version, alg, scope, key, hash, timestamp, anchor);
 
   if (alg === 'hmac-sha256' && ctx.hmacKey && typeof TextEncoder !== 'undefined') {
     const encoded = new TextEncoder().encode(payload);
@@ -332,13 +338,14 @@ export const generateSignature = async (
 };
 
 /**
- * Verifies integrity tag, schema version, and anti-downgrade algorithm rules for a baseline record.
+ * Verifies integrity tag, schema version, scope, and anti-downgrade algorithm rules for a baseline record.
  */
 export const verifyRecordIntegrity = async (record: SignedBaselineRecord): Promise<boolean> => {
   if (
     !record ||
     typeof record !== 'object' ||
     typeof record.v !== 'number' ||
+    !isValidScope(record.scope) ||
     typeof record.key !== 'string' ||
     typeof record.hash !== 'string' ||
     typeof record.timestamp !== 'number' ||
@@ -368,6 +375,7 @@ export const verifyRecordIntegrity = async (record: SignedBaselineRecord): Promi
       const payload = canonicalIntegrityPayload(
         record.v,
         recordAlg,
+        record.scope,
         record.key,
         record.hash,
         record.timestamp,
@@ -384,7 +392,15 @@ export const verifyRecordIntegrity = async (record: SignedBaselineRecord): Promi
     return false;
   }
   const expected = await computeDigest(
-    canonicalIntegrityPayload(record.v, recordAlg, record.key, record.hash, record.timestamp, record.anchor)
+    canonicalIntegrityPayload(
+      record.v,
+      recordAlg,
+      record.scope,
+      record.key,
+      record.hash,
+      record.timestamp,
+      record.anchor
+    )
   );
   return record.sig === expected;
 };
@@ -551,7 +567,7 @@ const removeLocalStorageRecord = (key: string): void => {
 const recordsMatchExactly = (a: SignedBaselineRecord, b: SignedBaselineRecord): boolean =>
   a.v === b.v &&
   (a.alg || 'digest-fallback') === (b.alg || 'digest-fallback') &&
-  (a.scope || 'persistent') === (b.scope || 'persistent') &&
+  a.scope === b.scope &&
   a.key === b.key &&
   a.hash === b.hash &&
   a.timestamp === b.timestamp &&
@@ -580,15 +596,15 @@ export const verifyOrStoreBaseline = async (
     };
   }
 
-  // Ephemeral session HMAC keys cannot verify records across reloads. If a leftover session-scoped
-  // record exists in storage on a fresh load while running in webcrypto-session mode, clean it up
-  // cleanly so the app re-calibrates (FIRST_RUN) rather than raising a false TAMPERED alarm.
+  // Ephemeral session HMAC keys cannot verify records across reloads. If a current-version
+  // session-scoped leftover exists in storage on a fresh load while running in webcrypto-session
+  // mode, clean it up so the app re-calibrates (FIRST_RUN) rather than raising a false alarm.
   if (activeScope === 'session' && !cached) {
-    if (lsResult.record?.scope === 'session') {
+    if (lsResult.record?.v === SEC_VERSION && lsResult.record?.scope === 'session') {
       removeLocalStorageRecord(key);
       lsResult = { record: null, raw: null, isTamperedRaw: false };
     }
-    if (idbRecord?.scope === 'session') {
+    if (idbRecord?.v === SEC_VERSION && idbRecord?.scope === 'session') {
       await deleteIdbRecord(key);
       idbRecord = null;
     }
@@ -598,7 +614,8 @@ export const verifyOrStoreBaseline = async (
     const timestamp = Date.now();
     const signature = await generateSignature(key, currentHash, timestamp, envAnchor, {
       v: SEC_VERSION,
-      alg: ctx.alg
+      alg: ctx.alg,
+      scope: activeScope
     });
     const newRecord: SignedBaselineRecord = {
       v: SEC_VERSION,

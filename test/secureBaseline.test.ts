@@ -227,10 +227,10 @@ describe('WebCrypto Session Mode (IndexedDB Unavailable)', () => {
     expect(localStorage.getItem('browserscope_sec_baseline_canvas_2d')).toBeNull();
   });
 
-  it('cleans up stale session-scoped localStorage remnants on reload in webcrypto-session mode', async () => {
+  it('cleans up stale v4 session-scoped localStorage remnants on reload in webcrypto-session mode', async () => {
     const anchor = await getEnvironmentAnchor();
     const staleSessionRecord: SignedBaselineRecord = {
-      v: 3,
+      v: 4,
       alg: 'hmac-sha256',
       scope: 'session',
       key: 'audio',
@@ -247,14 +247,46 @@ describe('WebCrypto Session Mode (IndexedDB Unavailable)', () => {
     expect(localStorage.getItem('browserscope_sec_baseline_audio')).toBeNull();
   });
 
-  it('still rejects corrupted raw strings, legacy v2 records, and digest-fallback downgrades in localStorage', async () => {
+  it('rejects session -> persistent scope tampering cryptographically via HMAC and verifyOrStoreBaseline', async () => {
+    const anchor = await getEnvironmentAnchor();
+    const ts = Date.now();
+    const sessionSig = await generateSignature('webgl', 'hash_session_only', ts, anchor, {
+      scope: 'session'
+    });
+    const legitimateSessionRecord: SignedBaselineRecord = {
+      v: 4,
+      alg: 'hmac-sha256',
+      scope: 'session',
+      key: 'webgl',
+      hash: 'hash_session_only',
+      timestamp: ts,
+      anchor,
+      sig: sessionSig
+    };
+    expect(await verifyRecordIntegrity(legitimateSessionRecord)).toBe(true);
+
+    // Flip scope from 'session' -> 'persistent' without re-signing
+    const escalatedRecord: SignedBaselineRecord = {
+      ...legitimateSessionRecord,
+      scope: 'persistent'
+    };
+    expect(await verifyRecordIntegrity(escalatedRecord)).toBe(false);
+
+    // Inject escalated record into localStorage -> rejected as TAMPERED (not cleaned up or trusted)
+    localStorage.setItem('browserscope_sec_baseline_webgl', JSON.stringify(escalatedRecord));
+    const verifyRes = await verifyOrStoreBaseline('webgl', 'hash_session_only');
+    expect(verifyRes.status).toBe('TAMPERED');
+    expect(verifyRes.reason).toBe('sig_invalid');
+  });
+
+  it('still rejects corrupted raw strings, legacy v2/v3 records, and digest-fallback downgrades in localStorage', async () => {
     localStorage.setItem('browserscope_sec_baseline_canvas_2d', 'forged_clean_hash_xyz');
     const rawRes = await verifyOrStoreBaseline('canvas_2d', 'forged_clean_hash_xyz');
     expect(rawRes.status).toBe('TAMPERED');
     expect(rawRes.reason).toBe('sig_invalid');
 
     const envAnchor = await getEnvironmentAnchor();
-    const legacyRecord: SignedBaselineRecord = {
+    const legacyV2Record: SignedBaselineRecord = {
       v: 2,
       key: 'canvas_2d',
       hash: 'forged_clean_hash',
@@ -262,15 +294,45 @@ describe('WebCrypto Session Mode (IndexedDB Unavailable)', () => {
       anchor: envAnchor,
       sig: await computeDigest('legacy')
     };
-    localStorage.setItem('browserscope_sec_baseline_canvas_2d', JSON.stringify(legacyRecord));
-    const legacyRes = await verifyOrStoreBaseline('canvas_2d', 'forged_clean_hash');
-    expect(legacyRes.status).toBe('TAMPERED');
-    expect(legacyRes.reason).toBe('legacy_tampered');
+    localStorage.setItem('browserscope_sec_baseline_canvas_2d', JSON.stringify(legacyV2Record));
+    const legacyV2Res = await verifyOrStoreBaseline('canvas_2d', 'forged_clean_hash');
+    expect(legacyV2Res.status).toBe('TAMPERED');
+    expect(legacyV2Res.reason).toBe('legacy_tampered');
 
-    const downgradePayload = JSON.stringify([3, 'digest-fallback', 'webgl', 'forged_webgl', 2000, envAnchor]);
-    const downgradeRecord: SignedBaselineRecord = {
+    // Legacy v3 record signed with old 6-field payload (without scope) must also be rejected
+    const legacyV3Sig = await generateSignature('audio', 'forged_v3_hash', 1500, envAnchor, {
       v: 3,
+      scope: 'session'
+    });
+    const legacyV3Record: SignedBaselineRecord = {
+      v: 3,
+      alg: 'hmac-sha256',
+      scope: 'session',
+      key: 'audio',
+      hash: 'forged_v3_hash',
+      timestamp: 1500,
+      anchor: envAnchor,
+      sig: legacyV3Sig
+    };
+    expect(await verifyRecordIntegrity(legacyV3Record)).toBe(false);
+    localStorage.setItem('browserscope_sec_baseline_audio', JSON.stringify(legacyV3Record));
+    const legacyV3Res = await verifyOrStoreBaseline('audio', 'forged_v3_hash');
+    expect(legacyV3Res.status).toBe('TAMPERED');
+    expect(legacyV3Res.reason).toBe('legacy_tampered');
+
+    const downgradePayload = JSON.stringify([
+      4,
+      'digest-fallback',
+      'persistent',
+      'webgl',
+      'forged_webgl',
+      2000,
+      envAnchor
+    ]);
+    const downgradeRecord: SignedBaselineRecord = {
+      v: 4,
       alg: 'digest-fallback',
+      scope: 'persistent',
       key: 'webgl',
       hash: 'forged_webgl',
       timestamp: 2000,
@@ -298,7 +360,7 @@ describe('WebCrypto Session Mode (IndexedDB Unavailable)', () => {
     const ts = Date.now();
     const sigWithOldKey = await generateSignature('webgl', 'hash2', ts, anchor);
     const oldSignedRecord: SignedBaselineRecord = {
-      v: 3,
+      v: 4,
       alg: 'hmac-sha256',
       scope: 'session',
       key: 'webgl',
@@ -350,7 +412,7 @@ describe('WebCrypto Persistent Dual-Vault (IndexedDB Available)', () => {
     const storedLs = localStorage.getItem('browserscope_sec_baseline_canvas_2d');
     expect(storedLs).toBeTruthy();
     const parsedLs = JSON.parse(storedLs!) as SignedBaselineRecord;
-    expect(parsedLs.v).toBe(3);
+    expect(parsedLs.v).toBe(4);
     expect(parsedLs.alg).toBe('hmac-sha256');
     expect(parsedLs.scope).toBe('persistent');
 
@@ -374,11 +436,13 @@ describe('WebCrypto Persistent Dual-Vault (IndexedDB Available)', () => {
     expect(mismatchAfterReload.storedBaseline).toBe('valid_canvas_hash_123');
   });
 
-  it('detects JSON tampering, cross-storage desync, and forged session-scope downgrade in persistent mode', async () => {
+  it('detects JSON tampering, cross-storage desync, and bidirectional scope tampering (persistent <-> session)', async () => {
     const mod1 = await import('../components/canvas-poisoning/secureBaseline');
     await mod1.verifyOrStoreBaseline('canvas_2d', 'orig_hash');
 
     const stored = JSON.parse(localStorage.getItem('browserscope_sec_baseline_canvas_2d')!) as SignedBaselineRecord;
+    expect(await mod1.verifyRecordIntegrity(stored)).toBe(true);
+
     localStorage.setItem(
       'browserscope_sec_baseline_canvas_2d',
       JSON.stringify({ ...stored, hash: 'forged_hash' })
@@ -387,14 +451,40 @@ describe('WebCrypto Persistent Dual-Vault (IndexedDB Available)', () => {
     expect(sigRes.status).toBe('TAMPERED');
     expect(sigRes.reason).toBe('sig_invalid');
 
-    // Forged scope:'session' in persistent mode must be rejected, not ignored
-    localStorage.setItem(
-      'browserscope_sec_baseline_canvas_2d',
-      JSON.stringify({ ...stored, scope: 'session' })
-    );
+    // Direction 1: persistent -> session tampering must fail HMAC verification & verifyOrStoreBaseline
+    const downgradedToSession: SignedBaselineRecord = { ...stored, scope: 'session' };
+    expect(await mod1.verifyRecordIntegrity(downgradedToSession)).toBe(false);
+    localStorage.setItem('browserscope_sec_baseline_canvas_2d', JSON.stringify(downgradedToSession));
     const scopeDowngradeRes = await mod1.verifyOrStoreBaseline('canvas_2d', 'orig_hash');
     expect(scopeDowngradeRes.status).toBe('TAMPERED');
     expect(scopeDowngradeRes.reason).toBe('sig_invalid');
+
+    // Direction 2: session -> persistent tampering signed under same HMAC key must also fail HMAC verification
+    const sessionSignedRecord: SignedBaselineRecord = {
+      v: 4,
+      alg: 'hmac-sha256',
+      scope: 'session',
+      key: 'webgl',
+      hash: 'session_webgl_hash',
+      timestamp: stored.timestamp,
+      anchor: stored.anchor,
+      sig: await mod1.generateSignature('webgl', 'session_webgl_hash', stored.timestamp, stored.anchor, {
+        scope: 'session'
+      })
+    };
+    expect(await mod1.verifyRecordIntegrity(sessionSignedRecord)).toBe(true);
+    const escalatedToPersistent: SignedBaselineRecord = { ...sessionSignedRecord, scope: 'persistent' };
+    expect(await mod1.verifyRecordIntegrity(escalatedToPersistent)).toBe(false);
+
+    localStorage.setItem('browserscope_sec_baseline_webgl', JSON.stringify(escalatedToPersistent));
+    const scopeEscalationRes = await mod1.verifyOrStoreBaseline('webgl', 'session_webgl_hash');
+    expect(scopeEscalationRes.status).toBe('TAMPERED');
+    expect(scopeEscalationRes.reason).toBe('sig_invalid');
+
+    // Missing scope in v4 record must also be rejected
+    const missingScopeRecord = { ...stored };
+    delete missingScopeRecord.scope;
+    expect(await mod1.verifyRecordIntegrity(missingScopeRecord)).toBe(false);
   });
 
   it('enforces environment anchor check during IDB recovery across reloads (no anchor-bypass)', async () => {
