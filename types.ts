@@ -61,6 +61,22 @@ export interface AiReadiness {
     level: 'Low' | 'Medium' | 'High' | 'Ultra';
 }
 
+export type ScoreCategory = 'hardware' | 'browser' | 'screen' | 'media' | 'network';
+export type ScoreFactorStatus = 'exposed' | 'protected' | 'anomaly' | 'generic';
+export type ScorePriority = 'P0' | 'P1' | 'P2' | 'P3' | 'safe';
+export type ScoreActionability = 'configurable' | 'browser_setting' | 'hardware_fixed' | 'anomaly';
+export type ConsistencyStatus = 'consistent' | 'minor_mismatch' | 'spoofing_suspected';
+
+export interface ScoreAdjustment {
+    id: string;
+    kind: 'protection' | 'consistency';
+    delta: number;
+    severity: 'low' | 'medium' | 'high';
+    labelKey: string;
+    detailKey: string;
+    params?: Record<string, string | number>;
+}
+
 export interface ScoreFactor {
     id: string;
     value: string | number;
@@ -69,7 +85,14 @@ export interface ScoreFactor {
     weightedScore: number;
     weightedMaxScore: number;
     description?: string;
-    category: 'hardware' | 'browser' | 'screen' | 'media' | 'network';
+    category: ScoreCategory;
+    status?: ScoreFactorStatus;
+    priority?: ScorePriority;
+    actionability?: ScoreActionability;
+    valueKey?: string;
+    valueParams?: Record<string, string | number>;
+    remediationKey?: string;
+    categoryWeight?: number;
 }
 
 export interface FingerprintScore {
@@ -82,6 +105,19 @@ export interface FingerprintScore {
         screen: number;
         media: number;
         network: number;
+    };
+    baseScore?: number;
+    protectionCredit?: number;
+    consistencyPenalty?: number;
+    consistencyStatus?: ConsistencyStatus;
+    weights?: Record<ScoreCategory, number>;
+    adjustments?: ScoreAdjustment[];
+    summaryStats?: {
+        totalSignals: number;
+        exposedCount: number;
+        protectedCount: number;
+        anomalyCount: number;
+        configurableCount: number;
     };
 }
 

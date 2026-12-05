@@ -25,6 +25,9 @@ interface ExportWorkerMessage {
         display?: { title?: string };
         network?: { title?: string };
         fingerprints?: { title?: string };
+        scoreModal?: {
+            ratings?: Record<string, string>;
+        };
     };
     filename: string;
     lang?: string;
@@ -604,7 +607,14 @@ self.onmessage = async (event: MessageEvent<ExportWorkerMessage>) => {
 
         // Score display inside title card
         const scoreVal = data.fingerprints?.score?.totalScore ?? 100;
-        const levelVal = data.fingerprints?.score?.rating ?? "Standard";
+        const rawRating = data.fingerprints?.score?.rating ?? "LOW";
+        const upperRating = rawRating.trim().toUpperCase();
+        const ratingKey =
+          upperRating === "CRITICAL" || upperRating === "HIGH" || upperRating === "MEDIUM" || upperRating === "LOW"
+            ? upperRating
+            : "LOW";
+        const levelVal =
+          (t?.scoreModal?.ratings as Record<string, string> | undefined)?.[ratingKey] ?? rawRating;
         doc.setFillColor(99, 102, 241); // Indigo background for badge
         doc.rect(pageWidth - marginX - 45, currentY + 6, 38, 22, "F");
         doc.setTextColor(255, 255, 255);

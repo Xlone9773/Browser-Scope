@@ -10,6 +10,7 @@ import type { InterfaceMaterial } from "../../utils/progressiveBlur";
 interface ModalContainerProps {
   visibility: Record<string, boolean>;
   Components: Record<string, React.ElementType>;
+  open?: (id: string) => void;
   close: (id: string) => void;
   unload?: (id: string) => void;
   data: BrowserData | null;
@@ -95,6 +96,7 @@ interface ModalContainerProps {
 export const ModalContainer: React.FC<ModalContainerProps> = ({
   visibility,
   Components,
+  open,
   close,
   unload,
   data,
@@ -299,6 +301,8 @@ export const ModalContainer: React.FC<ModalContainerProps> = ({
                 scoreData={data.fingerprints?.score}
                 onClose={() => close("score")}
                 t={t.scoreModal}
+                lang={lang}
+                onOpenPoisoning={open ? () => open("poisoning") : undefined}
               />,
             )
           : null}

@@ -1,10 +1,11 @@
 
 import React from 'react';
-import { Fingerprint, ChevronRight, ZoomIn, FileCode, ExternalLink, Settings, ShieldAlert } from 'lucide-react';
+import { Fingerprint, ChevronRight, ZoomIn, FileCode, ExternalLink, Settings, ShieldAlert, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { InfoCard, InfoItem } from '../InfoCard';
 import { Translation } from '../../utils/i18n/types';
 import { BrowserData } from '../../types';
 import { Button } from '../ui/Button';
+import { getLocalizedRating, normalizeRatingKey } from '../../services/scoreFormatting';
 
 interface FingerprintCardProps {
   data: BrowserData['fingerprints'];
@@ -36,20 +37,43 @@ export const FingerprintCard: React.FC<FingerprintCardProps> = React.memo(({
     onOpenJa3
 }) => {
   const getScoreColor = (score: number) => {
-      if (score > 80) return 'text-red-500';
-      if (score > 60) return 'text-orange-500';
-      if (score > 30) return 'text-yellow-500';
-      return 'text-green-600';
+      if (score >= 75) return 'text-red-600 dark:text-red-400';
+      if (score >= 50) return 'text-orange-600 dark:text-orange-400';
+      if (score >= 25) return 'text-amber-600 dark:text-amber-400';
+      return 'text-emerald-600 dark:text-emerald-400';
   };
+
+  const ratingKey = normalizeRatingKey(data.score.rating);
+  const localizedRating = getLocalizedRating(data.score.rating, t.scoreModal);
+  const summary = data.score.summaryStats;
+  const ratingIcon =
+    ratingKey === 'CRITICAL' || ratingKey === 'HIGH' ? (
+      <AlertTriangle size={12} className="shrink-0" />
+    ) : (
+      <ShieldCheck size={12} className="shrink-0" />
+    );
 
   return (
     <InfoCard title={t.sections.fingerprints} icon={Fingerprint}>
-        <div className="flex items-center justify-between p-3 mb-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-100 dark:border-slate-700">
-            <div className="flex flex-col">
-                <span className="text-xs text-slate-500 font-medium uppercase tracking-wider">{t.labels.fp_score}</span>
-                <span className={`text-2xl font-bold ${getScoreColor(data.score.totalScore)}`}>{data.score.totalScore}/100</span>
+        <div className="flex items-center justify-between gap-3 p-3 mb-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-100 dark:border-slate-700">
+            <div className="flex flex-col min-w-0">
+                <span className="text-xs text-slate-500 dark:text-slate-400 font-medium uppercase tracking-wider">{t.labels.fp_score}</span>
+                <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
+                    <span className={`text-2xl font-bold font-mono tabular-nums ${getScoreColor(data.score.totalScore)}`}>
+                        {data.score.totalScore}/100
+                    </span>
+                    <span className={`inline-flex items-center gap-1 text-xs font-semibold ${getScoreColor(data.score.totalScore)}`}>
+                        {ratingIcon}
+                        <span>{localizedRating}</span>
+                    </span>
+                </div>
+                {summary ? (
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1 truncate">
+                        {summary.exposedCount} {t.scoreModal.summary_exposed} · {summary.protectedCount} {t.scoreModal.summary_protected}
+                    </span>
+                ) : null}
             </div>
-            <Button variant="secondary" size="xs" onClick={onOpenScore} rightIcon={<ChevronRight size={12} />}>
+            <Button variant="secondary" size="xs" onClick={onOpenScore} rightIcon={<ChevronRight size={12} />} className="shrink-0">
                 {t.actions.view_details}
             </Button>
         </div>

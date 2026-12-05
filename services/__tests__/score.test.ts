@@ -518,4 +518,162 @@ describe('Fingerprint Score Calculator (Production Code)', () => {
       expect(customScreen.totalScore).toBeGreaterThan(standardScreen.totalScore);
     });
   });
+
+  describe('Hardened Parsers, Weights, Privacy Credits & Consistency Audits', () => {
+    it('exports recalibrated 35/25/15/15/10 weights summing to 1.0', async () => {
+      const { SCORE_WEIGHTS } = await import('../score');
+      expect(SCORE_WEIGHTS.browser).toBe(0.35);
+      expect(SCORE_WEIGHTS.hardware).toBe(0.25);
+      expect(SCORE_WEIGHTS.network).toBe(0.15);
+      expect(SCORE_WEIGHTS.media).toBe(0.15);
+      expect(SCORE_WEIGHTS.screen).toBe(0.10);
+
+      const sum = Object.values(SCORE_WEIGHTS).reduce((acc, w) => acc + w, 0);
+      expect(sum).toBeCloseTo(1.0, 5);
+    });
+
+    it('parses memory strings across units and Cyrillic locales accurately', async () => {
+      const { parseMemoryToGb } = await import('../score');
+      expect(parseMemoryToGb('512 MB')).toBeCloseTo(0.5, 4);
+      expect(parseMemoryToGb('512 МБ')).toBeCloseTo(0.5, 4);
+      expect(parseMemoryToGb('8 GB')).toBe(8);
+      expect(parseMemoryToGb('16 ГБ')).toBe(16);
+      expect(parseMemoryToGb('1 TB')).toBe(1024);
+      expect(parseMemoryToGb('Unknown')).toBeNull();
+      expect(parseMemoryToGb(0)).toBeNull();
+      expect(parseMemoryToGb(4)).toBe(4);
+    });
+
+    it('classifies WebRTC IP candidates including CGNAT, IPv6, mDNS, and mixed strings', async () => {
+      const { classifyWebRtcValue } = await import('../score');
+      expect(classifyWebRtcValue('100.64.1.5').state).toBe('private');
+      expect(classifyWebRtcValue('::1').state).toBe('private');
+      expect(classifyWebRtcValue('fc00::1').state).toBe('private');
+      expect(classifyWebRtcValue('[fe80::1]').state).toBe('private');
+      expect(classifyWebRtcValue('192.168.1.1, 203.0.113.5').state).toBe('public');
+      expect(classifyWebRtcValue('abc123.local').state).toBe('protected');
+      expect(classifyWebRtcValue('Hidden').state).toBe('protected');
+    });
+
+    it('treats blocked canvas/webgl render strings as protected 0 pts', async () => {
+      const { isRenderSignatureValid } = await import('../score');
+      expect(isRenderSignatureValid('Render Failed')).toBe(false);
+      expect(isRenderSignatureValid('Blocked')).toBe(false);
+      expect(isRenderSignatureValid('Error')).toBe(false);
+      expect(isRenderSignatureValid('abc123')).toBe(true);
+
+      const protectedGraphics = calculateFingerprintScore({
+        canvasHash: 'Render Failed',
+        webglHash: 'Blocked',
+        userAgent: 'Mozilla/5.0',
+        cpu: '4',
+        memory: '8 GB',
+        gpuRenderer: 'Generic',
+        battery: 'Unknown',
+        screenRes: '1920x1080',
+        pixelRatio: 1,
+        colorDepth: 24,
+        audioRate: '48000 Hz',
+        webRTC: 'Protected',
+        drmCount: 1,
+        touchPoints: 0,
+        hdr: false,
+      });
+
+      const canvasFactor = protectedGraphics.factors.find((f) => f.id === 'canvas_hash');
+      const webglFactor = protectedGraphics.factors.find((f) => f.id === 'webgl_hash');
+      expect(canvasFactor?.score).toBe(0);
+      expect(canvasFactor?.status).toBe('protected');
+      expect(webglFactor?.score).toBe(0);
+      expect(webglFactor?.status).toBe('protected');
+    });
+
+    it('applies privacy protection credits capped at 12 points', () => {
+      const unprotected = calculateFingerprintScore({
+        canvasHash: 'canvas1',
+        webglHash: 'webgl1',
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        cpu: '8',
+        memory: '16 GB',
+        gpuRenderer: 'NVIDIA RTX 3080',
+        battery: '80%',
+        screenRes: '1920x1080',
+        pixelRatio: 1,
+        colorDepth: 24,
+        audioRate: '48000 Hz',
+        webRTC: '203.0.113.5',
+        drmCount: 2,
+        touchPoints: 0,
+        hdr: false,
+        gpcEnabled: false,
+        adBlockEnabled: false,
+      });
+
+      const defended = calculateFingerprintScore({
+        canvasHash: 'Error',
+        webglHash: 'Blocked',
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        cpu: '8',
+        memory: '16 GB',
+        gpuRenderer: 'NVIDIA RTX 3080',
+        battery: 'Blocked',
+        screenRes: '1920x1080',
+        pixelRatio: 1,
+        colorDepth: 24,
+        audioRate: '48000 Hz',
+        webRTC: 'Protected',
+        drmCount: 2,
+        touchPoints: 0,
+        hdr: false,
+        gpcEnabled: true,
+        adBlockEnabled: true,
+      });
+
+      expect(unprotected.protectionCredit).toBe(0);
+      expect(defended.protectionCredit).toBeGreaterThan(0);
+      expect(defended.protectionCredit).toBeLessThanOrEqual(12);
+      expect(defended.totalScore).toBeLessThan(unprotected.totalScore);
+    });
+
+    it('detects cross-signal consistency anomalies and updates consistencyStatus', () => {
+      const anomalous = calculateFingerprintScore({
+        canvasHash: 'canvas1',
+        webglHash: 'webgl1',
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        os: 'Windows',
+        platform: 'Win32',
+        cpu: '16',
+        memory: '32 GB',
+        gpuRenderer: 'Google SwiftShader',
+        battery: 'Unknown',
+        screenRes: '1920x1080',
+        availableSize: '2560x1440',
+        pixelRatio: 1,
+        colorDepth: 24,
+        audioRate: '48000 Hz',
+        webRTC: 'Protected',
+        drmCount: 1,
+        touchPoints: 0,
+        hdr: false,
+        isBot: true,
+        webglExtensionsCount: 25,
+        speechVoices: 24,
+        codecCount: 12,
+      });
+
+      expect(anomalous.consistencyPenalty).toBeGreaterThan(0);
+      expect(anomalous.consistencyPenalty).toBeLessThanOrEqual(12);
+      expect(anomalous.consistencyStatus).toBe('spoofing_suspected');
+      expect((anomalous.adjustments || []).some((a) => a.id === 'audit_webdriver_detected')).toBe(true);
+      expect((anomalous.adjustments || []).some((a) => a.id === 'audit_software_gpu_multicore')).toBe(true);
+      expect((anomalous.adjustments || []).some((a) => a.id === 'audit_screen_geometry_impossible')).toBe(true);
+      expect(anomalous.factors.some((f) => f.id === 'privacy_posture')).toBe(true);
+      expect(anomalous.factors.some((f) => f.id === 'compute_capabilities')).toBe(true);
+      expect(anomalous.factors.some((f) => f.id === 'speech_voices')).toBe(true);
+      expect(anomalous.factors.some((f) => f.id === 'media_codecs')).toBe(true);
+      const fontFactor = anomalous.factors.find((f) => f.id === 'installed_fonts');
+      expect(fontFactor?.description).not.toBe('desc_hardware_unique');
+    });
+  });
 });
+

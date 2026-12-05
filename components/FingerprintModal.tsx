@@ -4,6 +4,7 @@ import { Fingerprint, Settings, Copy, Check, Info, Box, Type, RefreshCw } from '
 import { Translation } from '../utils/i18n/types';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
+import { probeInstalledFonts } from '../services/detectors/fonts';
 
 // Simple MurmurHash3 implementation for custom component hashing
 function murmurhash3_32_gc(key: string, seed: number) {
@@ -102,71 +103,20 @@ export const FingerprintModal: React.FC<FingerprintModalProps> = ({ onClose, t }
   // Font Detection Logic
   const detectFonts = useCallback(() => {
       setLoading(true);
-      // Defer the CPU-heavy DOM manipulation to the next tick, allowing React to complete tab-switching transition rendering smoothly.
+      // Defer DOM layout pass to the next tick so tab-switching paints smoothly.
       setTimeout(() => {
           if (!isMountedRef.current) return;
-          const startTime = performance.now();
-
-          const fontList = [
-              'Arial', 'Helvetica', 'Times New Roman', 'Courier New', 'Verdana', 'Georgia',
-              'Palatino', 'Garamond', 'Bookman', 'Comic Sans MS', 'Trebuchet MS', 'Arial Black', 'Impact',
-              'Microsoft YaHei', 'SimSun', 'SimHei', 'PingFang SC', 'Hiragino Sans GB'
-          ];
-
-          const baseFonts = ['monospace', 'sans-serif', 'serif'];
-          const testString = "mmmmmmmmmmlli";
-          const testSize = "72px";
-          const h = document.getElementsByTagName("body")[0];
-          if (!h) {
-              setLoading(false);
-              return;
-          }
-
-          const s = document.createElement("span");
-          s.style.fontSize = testSize;
-          s.innerHTML = testString;
-          s.style.visibility = "hidden";
-          s.style.position = "absolute";
-          s.style.left = "-9999px";
-
-          const defaultWidths: Record<string, number> = {};
-
-          // Get base widths
-          baseFonts.forEach(base => {
-              s.style.fontFamily = base;
-              h.appendChild(s);
-              defaultWidths[base] = s.offsetWidth;
-              h.removeChild(s);
-          });
-
-          const detected: string[] = [];
-
-          fontList.forEach(font => {
-              let matched = false;
-              for (const base of baseFonts) {
-                  s.style.fontFamily = `'${font}', ${base}`;
-                  h.appendChild(s);
-                  const w = s.offsetWidth;
-                  h.removeChild(s);
-                  if (w !== defaultWidths[base]) {
-                      matched = true;
-                      break;
-                  }
-              }
-              if (matched) detected.push(font);
-          });
-
+          const result = probeInstalledFonts();
           if (!isMountedRef.current) return;
-          setDetectedFonts(detected);
-          const elapsed = Math.round(performance.now() - startTime);
-          setTimeTaken(elapsed);
+
+          setDetectedFonts(result.fonts);
+          setTimeTaken(result.durationMs);
           setLoading(false);
 
-          // Save to localStorage
           try {
               localStorage.setItem('browserscope_fp_fonts_data', JSON.stringify({
-                  detectedFonts: detected,
-                  timeTaken: elapsed
+                  detectedFonts: result.fonts,
+                  timeTaken: result.durationMs
               }));
           } catch (err) {
               console.error('Failed to save fonts cache to localStorage:', err);

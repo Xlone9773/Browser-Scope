@@ -8,12 +8,14 @@ import { getGPUInfo, getCanvasFingerprint, getWebGLFingerprint, getWebGLExtensio
 import { checkDrmSupport, getMediaSupport, getAudioContextInfo, getSpeechVoicesCount } from './detectors/media';
 import { getBatteryInfo, getStorageEstimate, runAiReadinessCheck, checkWasmSimd } from './detectors/hardware';
 import { detectOS, detectBrowser, detectAdBlocker, getWebRTCIP, getColorGamut, getPWAFeatures, getAdvancedFeatures, getHighEntropyClientHints } from './detectors/system';
+import { probeInstalledFonts } from './detectors/fonts';
 import { calculateFingerprintScore } from './score';
 
 const nav = navigator as ExtendedNavigator;
 
 export const getAllData = async (): Promise<BrowserData> => {
   // Sync checks - these are fast
+  const os = detectOS();
   const gpu = getGPUInfo();
   const browser = detectBrowser();
   const connection = nav.connection || nav.mozConnection || nav.webkitConnection;
@@ -26,6 +28,8 @@ export const getAllData = async (): Promise<BrowserData> => {
   const cpuModel = estimateCpuFromGpu(gpu.renderer);
   const adBlockEnabled = detectAdBlocker();
   const aiReadiness = runAiReadinessCheck();
+  const colorGamut = getColorGamut();
+  const fontProbe = probeInstalledFonts();
 
   const cpuCores = navigator.hardwareConcurrency || 'Unknown';
   // Use Intl formatter for memory if available
@@ -61,7 +65,7 @@ export const getAllData = async (): Promise<BrowserData> => {
   const wasmSupport = typeof WebAssembly === 'object';
   const wasmSimd = checkWasmSimd();
 
-      const windowAi = !!(window.ai || window.model);
+  const windowAi = !!(window.ai || window.model);
   const webnn = !!nav.ml;
   const webgpuCompute = !!nav.gpu;
 
@@ -89,6 +93,18 @@ export const getAllData = async (): Promise<BrowserData> => {
       withTimeout(getHighEntropyClientHints(), undefined)
   ]);
 
+  const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
+  const screenRes = `${window.screen.width} x ${window.screen.height}`;
+  const availableSize = `${window.screen.availWidth} x ${window.screen.availHeight}`;
+  const supportedCodecsCount = [
+      ...mediaSupport.video,
+      ...mediaSupport.audio,
+      ...mediaSupport.images,
+  ].filter(codec => codec.supported).length;
+
+  const networkDownlink = connection ? formatSpeed(connection.downlink || 0) : undefined;
+  const networkRtt = connection && typeof connection.rtt === 'number' ? `${connection.rtt} ms` : undefined;
+
   const score = calculateFingerprintScore({
       canvasHash: canvasInfo.hash,
       webglHash: webglHash,
@@ -97,21 +113,45 @@ export const getAllData = async (): Promise<BrowserData> => {
       memory: deviceMemory,
       gpuRenderer: gpu.renderer,
       battery: battery.level,
-      screenRes: `${window.screen.width} x ${window.screen.height}`,
+      screenRes,
+      availableSize,
       pixelRatio: window.devicePixelRatio,
       colorDepth: window.screen.colorDepth,
+      colorGamut,
+      screenExtended,
       audioRate: audioInfo.rate,
+      audioLatency: audioInfo.latency,
+      audioChannels: audioInfo.channels,
       webRTC: webrtcIp,
       drmCount: drmSupport.filter(d => d.supported).length,
+      speechVoices,
+      codecCount: supportedCodecsCount,
       touchPoints: navigator.maxTouchPoints || 0,
       clientHints: clientHints,
       hdr: window.matchMedia('(dynamic-range: high)').matches,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timezone: resolvedOptions.timeZone,
+      calendar: resolvedOptions.calendar,
+      numberingSystem: resolvedOptions.numberingSystem,
       languages: navigator.languages ? navigator.languages.join(',') : navigator.language,
+      fontsCount: fontProbe.count,
       doNotTrack: navigator.doNotTrack || null,
       gamepads: gamepadsCount,
       orientation: window.screen.orientation ? window.screen.orientation.type : undefined,
-      networkType: connection ? connection.effectiveType || connection.type : undefined
+      networkType: connection ? connection.effectiveType || connection.type : undefined,
+      networkDownlink,
+      networkRtt,
+      webglExtensionsCount: webglExtensions.length,
+      maxTextureSize: gpu.maxTextureSize,
+      os,
+      platform: navigator.platform,
+      gpcEnabled,
+      adBlockEnabled,
+      isBot,
+      cookiesEnabled: navigator.cookieEnabled,
+      pdfViewer,
+      webgpuCompute,
+      webnn,
+      wasmSimd,
   });
 
   const isPwaInstalled = window.matchMedia('(display-mode: standalone)').matches;
@@ -126,11 +166,9 @@ export const getAllData = async (): Promise<BrowserData> => {
       collator: typeof Intl.Collator !== 'undefined'
   };
 
-  const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
-
   return {
     system: {
-      os: detectOS(),
+      os,
       platform: navigator.platform,
       browserName: browser.name,
       browserVersion: browser.version,
@@ -169,15 +207,15 @@ export const getAllData = async (): Promise<BrowserData> => {
       score: score,
     },
     display: {
-      resolution: `${window.screen.width} x ${window.screen.height}`,
-      availableSize: `${window.screen.availWidth} x ${window.screen.availHeight}`,
+      resolution: screenRes,
+      availableSize,
       windowSize: `${window.innerWidth} x ${window.innerHeight}`,
       pixelRatio: window.devicePixelRatio,
       colorDepth: window.screen.colorDepth,
       orientation: window.screen.orientation ? window.screen.orientation.type : 'Unknown',
       orientationAngle: window.screen.orientation ? `${window.screen.orientation.angle}°` : '0°',
       darkMode: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches,
-      colorGamut: getColorGamut(),
+      colorGamut,
       hdr: window.matchMedia('(dynamic-range: high)').matches,
       displayMode: window.matchMedia('(display-mode: standalone)').matches ? 'Standalone (PWA)' : 'Browser Tab',
     },

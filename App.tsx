@@ -823,6 +823,7 @@ const App: React.FC = () => {
       <ModalContainer
         visibility={visibility}
         Components={Components}
+        open={open}
         close={close}
         unload={unload}
         data={data}
