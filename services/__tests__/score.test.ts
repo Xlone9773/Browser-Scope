@@ -676,4 +676,3 @@ describe('Fingerprint Score Calculator (Production Code)', () => {
     });
   });
 });
-
