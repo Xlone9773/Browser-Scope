@@ -3,7 +3,7 @@ import path from 'path';
 import { transform as lightningTransform } from 'lightningcss';
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { ProgressiveBlur } from '../components/ui/ProgressiveBlur';
 import { ToastProvider } from '../components/ui/Toast';
 import { SettingsModal } from '../components/SettingsModal';
@@ -371,7 +371,7 @@ describe('InterfaceMaterial (Opaque / Backdrop Blur / Progressive Blur), Setting
     ).toBeInTheDocument();
   });
 
-  it('SettingsModal mounts mobile-only tab backing plate across progressive, backdrop, opaque and disableBlur', () => {
+  it('SettingsModal mounts mobile-only tab backing plate across progressive, backdrop, opaque and disableBlur', async () => {
     Element.prototype.scrollIntoView = vi.fn();
     Object.defineProperty(globalThis, 'CSS', {
       value: { supports: () => true },
@@ -442,6 +442,11 @@ describe('InterfaceMaterial (Opaque / Backdrop Blur / Progressive Blur), Setting
         <SettingsModal {...settingsBaseProps} />
       </ToastProvider>,
     );
+
+    // SettingsModal lazy-loads its tab components; let those promises settle
+    // inside act so React does not report "a suspended resource finished
+    // loading" outside of it.
+    await act(async () => {});
 
     const activeBackdrop = document.body.querySelector('[data-progressive-blur="active"]');
     expect(activeBackdrop).not.toBeNull();
